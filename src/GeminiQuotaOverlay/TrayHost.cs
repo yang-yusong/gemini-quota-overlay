@@ -1,0 +1,214 @@
+using Drawing = System.Drawing;
+using Drawing2D = System.Drawing.Drawing2D;
+using Forms = System.Windows.Forms;
+
+namespace GeminiQuotaOverlay;
+
+internal sealed class TrayHost : IDisposable
+{
+    private readonly Forms.NotifyIcon _notifyIcon;
+    private readonly Forms.ContextMenuStrip _menu;
+    private readonly Forms.ToolStripMenuItem _statusItem;
+    private readonly Forms.ToolStripMenuItem _toggleVisibleItem;
+    private readonly Forms.ToolStripMenuItem _themeSystemItem;
+    private readonly Forms.ToolStripMenuItem _themeLightItem;
+    private readonly Forms.ToolStripMenuItem _themeDarkItem;
+    private readonly Forms.ToolStripMenuItem _startupItem;
+    private readonly Drawing.Icon _trayIcon;
+    private readonly IntPtr _iconHandle;
+    private bool _disposed;
+
+    public TrayHost(
+        Action onMenuOpening,
+        Action onDoubleClick,
+        Action onManualRefresh,
+        Action onTogglePillVisibility,
+        Action<ThemePreference> onSelectTheme,
+        Action onOpenLogin,
+        Action onResetPosition,
+        Action<bool> onToggleStartup,
+        Action onExit)
+    {
+        (_trayIcon, _iconHandle) = CreateMinimalIcon();
+
+        _menu = new Forms.ContextMenuStrip();
+        _menu.Opening += (_, _) => onMenuOpening();
+
+        _statusItem = new Forms.ToolStripMenuItem("哨兵待机中（等待 Gemini 启动）")
+        {
+            Enabled = false
+        };
+
+        var refreshItem = new Forms.ToolStripMenuItem("立即刷新额度");
+        refreshItem.Click += (_, _) => onManualRefresh();
+
+        _toggleVisibleItem = new Forms.ToolStripMenuItem("隐藏微胶囊");
+        _toggleVisibleItem.Click += (_, _) => onTogglePillVisibility();
+
+        var themeRoot = new Forms.ToolStripMenuItem("外观主题");
+        _themeSystemItem = new Forms.ToolStripMenuItem("跟随系统");
+        _themeLightItem = new Forms.ToolStripMenuItem("浅色");
+        _themeDarkItem = new Forms.ToolStripMenuItem("深色");
+        _themeSystemItem.Click += (_, _) => onSelectTheme(ThemePreference.System);
+        _themeLightItem.Click += (_, _) => onSelectTheme(ThemePreference.Light);
+        _themeDarkItem.Click += (_, _) => onSelectTheme(ThemePreference.Dark);
+        themeRoot.DropDownItems.Add(_themeSystemItem);
+        themeRoot.DropDownItems.Add(_themeLightItem);
+        themeRoot.DropDownItems.Add(_themeDarkItem);
+
+        var loginItem = new Forms.ToolStripMenuItem("登录 / 重新登录 Google");
+        loginItem.Click += (_, _) => onOpenLogin();
+
+        var resetPosItem = new Forms.ToolStripMenuItem("重置默认位置");
+        resetPosItem.Click += (_, _) => onResetPosition();
+
+        _startupItem = new Forms.ToolStripMenuItem("开机静默守候（随 Gemini 启停）")
+        {
+            CheckOnClick = false
+        };
+        _startupItem.Click += (_, _) =>
+        {
+            var desired = !_startupItem.Checked;
+            onToggleStartup(desired);
+        };
+
+        var exitItem = new Forms.ToolStripMenuItem("退出");
+        exitItem.Click += (_, _) => onExit();
+
+        _menu.Items.Add(_statusItem);
+        _menu.Items.Add(new Forms.ToolStripSeparator());
+        _menu.Items.Add(refreshItem);
+        _menu.Items.Add(_toggleVisibleItem);
+        _menu.Items.Add(themeRoot);
+        _menu.Items.Add(loginItem);
+        _menu.Items.Add(resetPosItem);
+        _menu.Items.Add(new Forms.ToolStripSeparator());
+        _menu.Items.Add(_startupItem);
+        _menu.Items.Add(new Forms.ToolStripSeparator());
+        _menu.Items.Add(exitItem);
+
+        _notifyIcon = new Forms.NotifyIcon
+        {
+            Icon = _trayIcon,
+            Text = "GeminiQuotaOverlay - Gemini 额度悬浮",
+            ContextMenuStrip = _menu,
+            Visible = true
+        };
+        _notifyIcon.MouseDoubleClick += (_, e) =>
+        {
+            if (e.Button == Forms.MouseButtons.Left)
+            {
+                onDoubleClick();
+            }
+        };
+    }
+
+    public void UpdateMenuState(
+        string statusSummary,
+        bool isHiddenByUser,
+        ThemePreference themePreference,
+        bool isStartupEnabled)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _statusItem.Text = statusSummary;
+        _toggleVisibleItem.Text = isHiddenByUser ? "显示微胶囊" : "隐藏微胶囊";
+        _themeSystemItem.Checked = themePreference == ThemePreference.System;
+        _themeLightItem.Checked = themePreference == ThemePreference.Light;
+        _themeDarkItem.Checked = themePreference == ThemePreference.Dark;
+        _startupItem.Checked = isStartupEnabled;
+    }
+
+    private static (Drawing.Icon Icon, IntPtr Handle) CreateMinimalIcon()
+    {
+        // 按系统托盘小图标尺寸绘制且不低于 32×32，开启抗锯齿避免高分屏任务栏发虚
+        var smallSize = Forms.SystemInformation.SmallIconSize;
+        var iconSize = Math.Max(32, Math.Max(smallSize.Width, smallSize.Height));
+        var s = iconSize / 16f;
+
+        using var bmp = new Drawing.Bitmap(iconSize, iconSize);
+        using (var g = Drawing.Graphics.FromImage(bmp))
+        {
+            g.Clear(Drawing.Color.Transparent);
+            g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = Drawing2D.PixelOffsetMode.HighQuality;
+
+            using var bgBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(248, 244, 246, 249));
+            using var borderPen = new Drawing.Pen(Drawing.Color.FromArgb(255, 168, 178, 192), Math.Max(1f, 0.85f * s));
+            using var trackBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(255, 226, 232, 240));
+            using var barBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(255, 43, 47, 54));
+
+            var outerRect = new Drawing.RectangleF(1f * s, 2f * s, 14f * s, 12f * s);
+            using var outerPath = CreateRoundedRectPath(outerRect, 2.5f * s);
+            g.FillPath(bgBrush, outerPath);
+            g.DrawPath(borderPen, outerPath);
+
+            FillRoundedBar(g, trackBrush, 3f * s, 5f * s, 10f * s, 2f * s, 1f * s);
+            FillRoundedBar(g, barBrush, 3f * s, 5f * s, 7f * s, 2f * s, 1f * s);
+
+            FillRoundedBar(g, trackBrush, 3f * s, 9f * s, 10f * s, 2f * s, 1f * s);
+            FillRoundedBar(g, barBrush, 3f * s, 9f * s, 10f * s, 2f * s, 1f * s);
+        }
+
+        var hIcon = bmp.GetHicon();
+        var icon = Drawing.Icon.FromHandle(hIcon);
+        return (icon, hIcon);
+    }
+
+    private static void FillRoundedBar(
+        Drawing.Graphics g,
+        Drawing.Brush brush,
+        float x,
+        float y,
+        float width,
+        float height,
+        float radius)
+    {
+        using var path = CreateRoundedRectPath(new Drawing.RectangleF(x, y, width, height), radius);
+        g.FillPath(brush, path);
+    }
+
+    private static Drawing2D.GraphicsPath CreateRoundedRectPath(Drawing.RectangleF rect, float radius)
+    {
+        var path = new Drawing2D.GraphicsPath();
+        var diameter = Math.Min(radius * 2f, Math.Min(rect.Width, rect.Height));
+        if (diameter <= 0.1f)
+        {
+            path.AddRectangle(rect);
+            return path;
+        }
+
+        var arc = new Drawing.RectangleF(rect.Location, new Drawing.SizeF(diameter, diameter));
+        path.AddArc(arc, 180, 90);
+        arc.X = rect.Right - diameter;
+        path.AddArc(arc, 270, 90);
+        arc.Y = rect.Bottom - diameter;
+        path.AddArc(arc, 0, 90);
+        arc.X = rect.Left;
+        path.AddArc(arc, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _notifyIcon.Visible = false;
+        _notifyIcon.Dispose();
+        _menu.Dispose();
+        _trayIcon.Dispose();
+
+        if (_iconHandle != IntPtr.Zero)
+        {
+            NativeMethods.DestroyIcon(_iconHandle);
+        }
+    }
+}
