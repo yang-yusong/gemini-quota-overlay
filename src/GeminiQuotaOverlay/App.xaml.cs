@@ -52,7 +52,7 @@ public partial class App : System.Windows.Application
 
         _config = OverlayConfig.Load();
         _isStartupEnabled = StartupManager.IsEnabled();
-        _themeService = new ThemeService(_config.ThemePreference);
+        _themeService = new ThemeService(_config.ThemePreference, _config.NormalizedAccentPreset);
         _themeService.PaletteChanged += OnThemePaletteChanged;
 
         _quotaEngine = new HiddenQuotaEngine(Dispatcher, _config.EffectiveUsageUrl);
@@ -68,6 +68,7 @@ public partial class App : System.Windows.Application
             onManualRefresh: () => OnMenuManualRefresh(),
             onTogglePillVisibility: OnTogglePillVisibility,
             onSelectTheme: OnSelectTheme,
+            onSelectAccentPreset: OnSelectAccentPreset,
             onSelectAnchorPreset: OnSelectAnchorPreset,
             onTogglePacingTick: OnTogglePacingTick,
             onToggleNotifyReset: OnToggleNotifyReset,
@@ -82,6 +83,7 @@ public partial class App : System.Windows.Application
             onManualRefresh: () => Dispatcher.Invoke(OnMenuManualRefresh),
             onTogglePillVisibility: () => Dispatcher.Invoke(OnTogglePillVisibility),
             onSelectTheme: pref => Dispatcher.Invoke(() => OnSelectTheme(pref)),
+            onSelectAccentPreset: preset => Dispatcher.Invoke(() => OnSelectAccentPreset(preset)),
             onSelectAnchorPreset: preset => Dispatcher.Invoke(() => OnSelectAnchorPreset(preset)),
             onToggleNotifyReset: enable => Dispatcher.Invoke(() => OnToggleNotifyReset(enable)),
             onOpenLogin: () => Dispatcher.Invoke(OnOpenLoginWindow),
@@ -281,6 +283,19 @@ public partial class App : System.Windows.Application
         SyncMenus();
     }
 
+    private void OnSelectAccentPreset(string preset)
+    {
+        var normalized = OverlayConfig.NormalizeAccentPreset(preset);
+        _config.AccentPreset = normalized;
+        _config.Save();
+        _themeService?.SetAccentPreset(normalized);
+        if (_themeService is not null)
+        {
+            ApplyPaletteToAll(_themeService.CurrentPalette);
+        }
+        SyncMenus();
+    }
+
     private void OnSelectAnchorPreset(string preset)
     {
         _overlayWindow?.ApplyAnchorPresetAndSync(preset);
@@ -417,6 +432,7 @@ public partial class App : System.Windows.Application
             statusSummary: summary,
             isHiddenByUser: _isHiddenByUser,
             themePreference: _config.ThemePreference,
+            accentPreset: _config.NormalizedAccentPreset,
             anchorPreset: _config.NormalizedAnchorPreset,
             showPacingTick: _config.ShowPacingTick,
             notifyOnQuotaReset: _config.NotifyOnQuotaReset,
@@ -427,6 +443,7 @@ public partial class App : System.Windows.Application
             statusSummary: summary,
             isHiddenByUser: _isHiddenByUser,
             themePreference: _config.ThemePreference,
+            accentPreset: _config.NormalizedAccentPreset,
             anchorPreset: _config.NormalizedAnchorPreset,
             notifyOnQuotaReset: _config.NotifyOnQuotaReset,
             isStartupEnabled: _isStartupEnabled,

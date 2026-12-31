@@ -33,7 +33,7 @@ internal sealed class UpdateChecker : IDisposable
 
     public UpdateChecker()
     {
-        var rawVersion = typeof(UpdateChecker).Assembly.GetName().Version ?? new Version(1, 1, 0);
+        var rawVersion = typeof(UpdateChecker).Assembly.GetName().Version ?? new Version(1, 1, 1);
         _currentVersion = NormalizeVersion(rawVersion);
         var verText = $"{_currentVersion.Major}.{_currentVersion.Minor}.{_currentVersion.Build}";
         _userAgent = $"GeminiQuotaOverlay/{verText}";

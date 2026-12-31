@@ -21,6 +21,7 @@
             ContextMenuService.Placement="Custom"
             ContextMenuService.PlacementTarget="{Binding RelativeSource={RelativeSource Self}}"
             MouseEnter="PillRoot_MouseEnter"
+            MouseLeave="PillRoot_MouseLeave"
             PreviewMouseLeftButtonDown="PillRoot_PreviewMouseLeftButtonDown"
             PreviewMouseMove="PillRoot_PreviewMouseMove"
             PreviewMouseLeftButtonUp="PillRoot_PreviewMouseLeftButtonUp"
@@ -329,6 +330,12 @@
                     <MenuItem x:Name="MenuThemeSystem" Header="跟随系统" IsCheckable="True" Click="MenuThemeSystem_Click" />
                     <MenuItem x:Name="MenuThemeLight" Header="浅色" IsCheckable="True" Click="MenuThemeLight_Click" />
                     <MenuItem x:Name="MenuThemeDark" Header="深色" IsCheckable="True" Click="MenuThemeDark_Click" />
+                </MenuItem>
+                <MenuItem Header="胶囊配色">
+                    <MenuItem x:Name="MenuAccentBlue" Header="Gemini 原生蓝" IsCheckable="True" Click="MenuAccentBlue_Click" />
+                    <MenuItem x:Name="MenuAccentSlate" Header="柔雾石板灰" IsCheckable="True" Click="MenuAccentSlate_Click" />
+                    <MenuItem x:Name="MenuAccentMint" Header="薄荷玉石绿" IsCheckable="True" Click="MenuAccentMint_Click" />
+                    <MenuItem x:Name="MenuAccentClassic" Header="经典高对比" IsCheckable="True" Click="MenuAccentClassic_Click" />
                 </MenuItem>
                 <MenuItem Header="停靠位置">
                     <MenuItem x:Name="MenuAnchorBottomLeft" Header="左下（默认）" IsCheckable="True" Click="MenuAnchorBottomLeft_Click" />

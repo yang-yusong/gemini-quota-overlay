@@ -17,6 +17,11 @@ public sealed class OverlayConfig
     public const string AnchorTopLeft = "TopLeft";
     public const string AnchorTopRight = "TopRight";
 
+    public const string AccentBlue = "blue";
+    public const string AccentSlate = "slate";
+    public const string AccentMint = "mint";
+    public const string AccentClassic = "classic";
+
     public const double DefaultOffsetXFromLeftDip = 96.0;
     public const double DefaultOffsetYFromBottomDip = 12.0;
     public const double DefaultTopLeftOffsetXDip = 92.0;
@@ -132,11 +137,17 @@ public sealed class OverlayConfig
     [JsonPropertyName("notifyOnQuotaReset")]
     public bool NotifyOnQuotaReset { get; set; } = false;
 
+    [JsonPropertyName("accentPreset")]
+    public string AccentPreset { get; set; } = AccentBlue;
+
     [JsonIgnore]
     public string EffectiveUsageUrl => HiddenQuotaEngine.NormalizeUsageUrl(UsageUrl);
 
     [JsonIgnore]
     public string NormalizedAnchorPreset => NormalizeAnchorPreset(AnchorPreset);
+
+    [JsonIgnore]
+    public string NormalizedAccentPreset => NormalizeAccentPreset(AccentPreset);
 
     [JsonIgnore]
     public ThemePreference ThemePreference
@@ -162,8 +173,29 @@ public sealed class OverlayConfig
         Theme = "system",
         ShowPacingTick = false,
         AnchorPreset = AnchorBottomLeft,
-        NotifyOnQuotaReset = false
+        NotifyOnQuotaReset = false,
+        AccentPreset = AccentBlue
     };
+
+    public static string NormalizeAccentPreset(string? preset)
+    {
+        if (string.Equals(preset, AccentSlate, StringComparison.OrdinalIgnoreCase))
+        {
+            return AccentSlate;
+        }
+
+        if (string.Equals(preset, AccentMint, StringComparison.OrdinalIgnoreCase))
+        {
+            return AccentMint;
+        }
+
+        if (string.Equals(preset, AccentClassic, StringComparison.OrdinalIgnoreCase))
+        {
+            return AccentClassic;
+        }
+
+        return AccentBlue;
+    }
 
     public static string NormalizeAnchorPreset(string? preset)
     {
@@ -205,6 +237,7 @@ public sealed class OverlayConfig
             }
 
             cfg.AnchorPreset = NormalizeAnchorPreset(cfg.AnchorPreset);
+            cfg.AccentPreset = NormalizeAccentPreset(cfg.AccentPreset);
             var (defaultX, defaultY) = GetDefaultOffsetsForPreset(cfg.AnchorPreset);
 
             if (double.IsNaN(cfg.OffsetXFromLeftDip) || double.IsInfinity(cfg.OffsetXFromLeftDip) ||
@@ -256,7 +289,8 @@ public sealed class OverlayConfig
                     : normalizedUsageUrl,
                 ShowPacingTick = ShowPacingTick,
                 AnchorPreset = NormalizeAnchorPreset(AnchorPreset),
-                NotifyOnQuotaReset = NotifyOnQuotaReset
+                NotifyOnQuotaReset = NotifyOnQuotaReset,
+                AccentPreset = NormalizeAccentPreset(AccentPreset)
             };
 
             var json = JsonSerializer.Serialize(payload, JsonOptions);

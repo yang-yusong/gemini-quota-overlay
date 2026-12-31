@@ -9,7 +9,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>GeminiQuotaOverlay</AssemblyName>
     <RootNamespace>GeminiQuotaOverlay</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- WPF 主入口需通过 app.manifest 声明 PerMonitorV2，抑制 WinForms 分析器 WFO0003 提示 -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>

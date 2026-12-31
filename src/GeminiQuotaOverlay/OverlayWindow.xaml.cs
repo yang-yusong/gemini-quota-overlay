@@ -19,6 +19,7 @@ public partial class OverlayWindow : Window
     private const double FiveHourWindowSeconds = 5.0 * 3600.0;
     private const double WeeklyWindowSeconds = 7.0 * 86400.0;
     private static readonly Duration MenuOpenAnimDuration = new(TimeSpan.FromMilliseconds(100));
+    private static readonly Duration PillHoverTransitionDuration = new(TimeSpan.FromMilliseconds(120));
     private static readonly TimeSpan AttachedPollInterval = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan IdlePollInterval = TimeSpan.FromMilliseconds(2500);
 
@@ -29,6 +30,7 @@ public partial class OverlayWindow : Window
     private readonly Action _onManualRefresh;
     private readonly Action _onTogglePillVisibility;
     private readonly Action<ThemePreference> _onSelectTheme;
+    private readonly Action<string> _onSelectAccentPreset;
     private readonly Action<string> _onSelectAnchorPreset;
     private readonly Action<bool> _onTogglePacingTick;
     private readonly Action<bool> _onToggleNotifyReset;
@@ -73,6 +75,10 @@ public partial class OverlayWindow : Window
     private bool _needsTopmostAssertion = true;
 
     private ThemePalette _palette = ThemePalette.Light;
+    private readonly SolidColorBrush _pillBgBrush = new();
+    private readonly SolidColorBrush _pillBorderBrush = new();
+    private bool _isPillPointerHovered;
+    private bool _isPillElevatedVisual;
     private QuotaSnapshot _snapshot = QuotaSnapshot.Initial;
     private double? _lastObserved5hRemainingRatio;
     private int _pulseGeneration;
@@ -99,6 +105,7 @@ public partial class OverlayWindow : Window
         Action onManualRefresh,
         Action onTogglePillVisibility,
         Action<ThemePreference> onSelectTheme,
+        Action<string> onSelectAccentPreset,
         Action<string> onSelectAnchorPreset,
         Action<bool> onTogglePacingTick,
         Action<bool> onToggleNotifyReset,
@@ -114,6 +121,7 @@ public partial class OverlayWindow : Window
         _onManualRefresh = onManualRefresh;
         _onTogglePillVisibility = onTogglePillVisibility;
         _onSelectTheme = onSelectTheme;
+        _onSelectAccentPreset = onSelectAccentPreset;
         _onSelectAnchorPreset = onSelectAnchorPreset;
         _onTogglePacingTick = onTogglePacingTick;
         _onToggleNotifyReset = onToggleNotifyReset;
@@ -123,6 +131,9 @@ public partial class OverlayWindow : Window
         _onExitRequested = onExitRequested;
 
         InitializeComponent();
+
+        PillRoot.Background = _pillBgBrush;
+        PillRoot.BorderBrush = _pillBorderBrush;
 
         PillContextMenu.PlacementTarget = PillRoot;
         PillContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Custom;
@@ -280,9 +291,8 @@ public partial class OverlayWindow : Window
     {
         _palette = palette;
 
-        PillRoot.Background = palette.PillBackground;
-        PillRoot.BorderBrush = palette.OuterBorder;
         TopHighlightLine.Background = palette.TopHighlight;
+        UpdatePillBackdropVisual(animate: false, forceUpdate: true);
 
         Txt5hLabel.Foreground = palette.LabelForeground;
         Txt5hPct.Foreground = palette.ValueForeground;
@@ -296,6 +306,46 @@ public partial class OverlayWindow : Window
 
         ApplyThemeToContextMenu(palette);
         UpdateQuotaVisuals();
+    }
+
+    private void UpdatePillBackdropVisual(bool animate, bool forceUpdate = false)
+    {
+        var shouldElevate = _isPillPointerHovered || _detailCard.IsCardVisible || _isContextMenuOpen || _isDragging;
+        if (!forceUpdate && shouldElevate == _isPillElevatedVisual)
+        {
+            return;
+        }
+
+        _isPillElevatedVisual = shouldElevate;
+
+        var targetBg = shouldElevate ? _palette.PillHoverBackground.Color : _palette.PillBackground.Color;
+        var targetBorder = shouldElevate ? _palette.PillHoverBorder.Color : _palette.PillBorder.Color;
+
+        if (!animate || !_isOverlayVisible)
+        {
+            _pillBgBrush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            _pillBorderBrush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            _pillBgBrush.Color = targetBg;
+            _pillBorderBrush.Color = targetBorder;
+            return;
+        }
+
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var bgAnim = new ColorAnimation
+        {
+            To = targetBg,
+            Duration = PillHoverTransitionDuration,
+            EasingFunction = easeOut
+        };
+        var borderAnim = new ColorAnimation
+        {
+            To = targetBorder,
+            Duration = PillHoverTransitionDuration,
+            EasingFunction = easeOut
+        };
+
+        _pillBgBrush.BeginAnimation(SolidColorBrush.ColorProperty, bgAnim, HandoffBehavior.SnapshotAndReplace);
+        _pillBorderBrush.BeginAnimation(SolidColorBrush.ColorProperty, borderAnim, HandoffBehavior.SnapshotAndReplace);
     }
 
     private void ApplyThemeToContextMenu(ThemePalette palette)
@@ -397,12 +447,14 @@ public partial class OverlayWindow : Window
         string statusSummary,
         bool isHiddenByUser,
         ThemePreference themePreference,
+        string accentPreset,
         string anchorPreset,
         bool showPacingTick,
         bool notifyOnQuotaReset,
         bool isStartupEnabled,
         AvailableUpdateInfo? availableUpdate)
     {
+        var normalizedAccent = OverlayConfig.NormalizeAccentPreset(accentPreset);
         var normalizedAnchor = OverlayConfig.NormalizeAnchorPreset(anchorPreset);
 
         MenuStatusItem.Header = statusSummary;
@@ -410,6 +462,10 @@ public partial class OverlayWindow : Window
         MenuThemeSystem.IsChecked = themePreference == ThemePreference.System;
         MenuThemeLight.IsChecked = themePreference == ThemePreference.Light;
         MenuThemeDark.IsChecked = themePreference == ThemePreference.Dark;
+        MenuAccentBlue.IsChecked = normalizedAccent == OverlayConfig.AccentBlue;
+        MenuAccentSlate.IsChecked = normalizedAccent == OverlayConfig.AccentSlate;
+        MenuAccentMint.IsChecked = normalizedAccent == OverlayConfig.AccentMint;
+        MenuAccentClassic.IsChecked = normalizedAccent == OverlayConfig.AccentClassic;
         MenuAnchorBottomLeft.IsChecked = normalizedAnchor == OverlayConfig.AnchorBottomLeft;
         MenuAnchorTopLeft.IsChecked = normalizedAnchor == OverlayConfig.AnchorTopLeft;
         MenuAnchorTopRight.IsChecked = normalizedAnchor == OverlayConfig.AnchorTopRight;
@@ -1030,6 +1086,8 @@ public partial class OverlayWindow : Window
     private void HideOverlayNative(bool force = false)
     {
         CloseContextMenuIfOpen();
+        _isPillPointerHovered = false;
+        UpdatePillBackdropVisual(animate: false);
 
         if (_overlayHwnd == IntPtr.Zero || (!force && !_isOverlayVisible))
         {
@@ -1049,6 +1107,7 @@ public partial class OverlayWindow : Window
         _hoverCheckTimer.Stop();
         _hoverHideTimer.Stop();
         _postRefreshHideTimer.Stop();
+        UpdatePillBackdropVisual(animate: true);
     }
 
     private void DetailCard_RefreshingStateChanged(bool isRefreshing)
@@ -1082,6 +1141,9 @@ public partial class OverlayWindow : Window
 
     private void PillRoot_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        _isPillPointerHovered = true;
+        UpdatePillBackdropVisual(animate: true);
+
         if (_isDragging || _isContextMenuOpen || _isHiddenByUser || !_isOverlayVisible)
         {
             return;
@@ -1102,6 +1164,12 @@ public partial class OverlayWindow : Window
 
         _hoverShowTimer.Stop();
         _hoverShowTimer.Start();
+    }
+
+    private void PillRoot_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        _isPillPointerHovered = false;
+        UpdatePillBackdropVisual(animate: true);
     }
 
     private void HoverShowTimer_Tick(object? sender, EventArgs e)
@@ -1127,6 +1195,7 @@ public partial class OverlayWindow : Window
         }
 
         _detailCard.PositionAndShowAbove(pillRect, GetTargetScale(_targetHwnd));
+        UpdatePillBackdropVisual(animate: true);
         _hoverHideTimer.Stop();
         _hoverCheckTimer.Start();
     }
@@ -1299,6 +1368,7 @@ public partial class OverlayWindow : Window
         HideDetailCardImmediately();
 
         _isDragging = true;
+        UpdatePillBackdropVisual(animate: true);
         _dragStartCursorPx = cursorPx;
         _dragScale = GetTargetScale(_targetHwnd);
         var (overlayWidthPx, overlayHeightPx) = GetOverlayPhysicalSize(_dragScale);
@@ -1394,6 +1464,7 @@ public partial class OverlayWindow : Window
         }
 
         _isDragging = false;
+        UpdatePillBackdropVisual(animate: true);
         if (PillRoot.IsMouseCaptured)
         {
             PillRoot.ReleaseMouseCapture();
@@ -1470,6 +1541,7 @@ public partial class OverlayWindow : Window
     private void PillContextMenu_Opened(object sender, RoutedEventArgs e)
     {
         _isContextMenuOpen = true;
+        UpdatePillBackdropVisual(animate: true);
         HideDetailCardImmediately();
         _onMenuOpening();
         PlayContextMenuOpenAnimation();
@@ -1479,6 +1551,7 @@ public partial class OverlayWindow : Window
     private void PillContextMenu_Closed(object sender, RoutedEventArgs e)
     {
         _isContextMenuOpen = false;
+        UpdatePillBackdropVisual(animate: true);
         ResetContextMenuAnimation();
         StopMenuDismissMonitors();
         SyncOverlayVisibilityAndPosition();
@@ -1789,6 +1862,14 @@ public partial class OverlayWindow : Window
     private void MenuThemeLight_Click(object sender, RoutedEventArgs e) => _onSelectTheme(ThemePreference.Light);
 
     private void MenuThemeDark_Click(object sender, RoutedEventArgs e) => _onSelectTheme(ThemePreference.Dark);
+
+    private void MenuAccentBlue_Click(object sender, RoutedEventArgs e) => _onSelectAccentPreset(OverlayConfig.AccentBlue);
+
+    private void MenuAccentSlate_Click(object sender, RoutedEventArgs e) => _onSelectAccentPreset(OverlayConfig.AccentSlate);
+
+    private void MenuAccentMint_Click(object sender, RoutedEventArgs e) => _onSelectAccentPreset(OverlayConfig.AccentMint);
+
+    private void MenuAccentClassic_Click(object sender, RoutedEventArgs e) => _onSelectAccentPreset(OverlayConfig.AccentClassic);
 
     private void MenuAnchorBottomLeft_Click(object sender, RoutedEventArgs e) => _onSelectAnchorPreset(OverlayConfig.AnchorBottomLeft);
 

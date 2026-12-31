@@ -15,6 +15,10 @@ internal sealed class TrayHost : IDisposable
     private readonly Forms.ToolStripMenuItem _themeSystemItem;
     private readonly Forms.ToolStripMenuItem _themeLightItem;
     private readonly Forms.ToolStripMenuItem _themeDarkItem;
+    private readonly Forms.ToolStripMenuItem _accentBlueItem;
+    private readonly Forms.ToolStripMenuItem _accentSlateItem;
+    private readonly Forms.ToolStripMenuItem _accentMintItem;
+    private readonly Forms.ToolStripMenuItem _accentClassicItem;
     private readonly Forms.ToolStripMenuItem _anchorBottomLeftItem;
     private readonly Forms.ToolStripMenuItem _anchorTopLeftItem;
     private readonly Forms.ToolStripMenuItem _anchorTopRightItem;
@@ -32,6 +36,7 @@ internal sealed class TrayHost : IDisposable
         Action onManualRefresh,
         Action onTogglePillVisibility,
         Action<ThemePreference> onSelectTheme,
+        Action<string> onSelectAccentPreset,
         Action<string> onSelectAnchorPreset,
         Action<bool> onToggleNotifyReset,
         Action onOpenLogin,
@@ -66,6 +71,20 @@ internal sealed class TrayHost : IDisposable
         themeRoot.DropDownItems.Add(_themeSystemItem);
         themeRoot.DropDownItems.Add(_themeLightItem);
         themeRoot.DropDownItems.Add(_themeDarkItem);
+
+        var accentRoot = new Forms.ToolStripMenuItem("胶囊配色");
+        _accentBlueItem = new Forms.ToolStripMenuItem("Gemini 原生蓝");
+        _accentSlateItem = new Forms.ToolStripMenuItem("柔雾石板灰");
+        _accentMintItem = new Forms.ToolStripMenuItem("薄荷玉石绿");
+        _accentClassicItem = new Forms.ToolStripMenuItem("经典高对比");
+        _accentBlueItem.Click += (_, _) => onSelectAccentPreset(OverlayConfig.AccentBlue);
+        _accentSlateItem.Click += (_, _) => onSelectAccentPreset(OverlayConfig.AccentSlate);
+        _accentMintItem.Click += (_, _) => onSelectAccentPreset(OverlayConfig.AccentMint);
+        _accentClassicItem.Click += (_, _) => onSelectAccentPreset(OverlayConfig.AccentClassic);
+        accentRoot.DropDownItems.Add(_accentBlueItem);
+        accentRoot.DropDownItems.Add(_accentSlateItem);
+        accentRoot.DropDownItems.Add(_accentMintItem);
+        accentRoot.DropDownItems.Add(_accentClassicItem);
 
         var anchorRoot = new Forms.ToolStripMenuItem("停靠位置");
         _anchorBottomLeftItem = new Forms.ToolStripMenuItem("左下（默认）");
@@ -118,6 +137,7 @@ internal sealed class TrayHost : IDisposable
         _menu.Items.Add(refreshItem);
         _menu.Items.Add(_toggleVisibleItem);
         _menu.Items.Add(themeRoot);
+        _menu.Items.Add(accentRoot);
         _menu.Items.Add(anchorRoot);
         _menu.Items.Add(_notifyResetItem);
         _menu.Items.Add(loginItem);
@@ -149,6 +169,7 @@ internal sealed class TrayHost : IDisposable
         string statusSummary,
         bool isHiddenByUser,
         ThemePreference themePreference,
+        string accentPreset,
         string anchorPreset,
         bool notifyOnQuotaReset,
         bool isStartupEnabled,
@@ -159,6 +180,7 @@ internal sealed class TrayHost : IDisposable
             return;
         }
 
+        var normalizedAccent = OverlayConfig.NormalizeAccentPreset(accentPreset);
         var normalizedAnchor = OverlayConfig.NormalizeAnchorPreset(anchorPreset);
 
         _statusItem.Text = statusSummary;
@@ -166,6 +188,10 @@ internal sealed class TrayHost : IDisposable
         _themeSystemItem.Checked = themePreference == ThemePreference.System;
         _themeLightItem.Checked = themePreference == ThemePreference.Light;
         _themeDarkItem.Checked = themePreference == ThemePreference.Dark;
+        _accentBlueItem.Checked = normalizedAccent == OverlayConfig.AccentBlue;
+        _accentSlateItem.Checked = normalizedAccent == OverlayConfig.AccentSlate;
+        _accentMintItem.Checked = normalizedAccent == OverlayConfig.AccentMint;
+        _accentClassicItem.Checked = normalizedAccent == OverlayConfig.AccentClassic;
         _anchorBottomLeftItem.Checked = normalizedAnchor == OverlayConfig.AnchorBottomLeft;
         _anchorTopLeftItem.Checked = normalizedAnchor == OverlayConfig.AnchorTopLeft;
         _anchorTopRightItem.Checked = normalizedAnchor == OverlayConfig.AnchorTopRight;
