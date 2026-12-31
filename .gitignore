@@ -1,0 +1,27 @@
+# Runtime session data, WebView2 profile & local user settings
+data/
+
+# Local publish, release packages & CI staging outputs
+release/
+dist/
+artifacts/
+
+# .NET build artifacts
+**/bin/
+**/obj/
+
+# IDE & editor metadata
+.vs/
+.idea/
+*.user
+*.suo
+
+# Debug symbols, logs, temporary & OS files
+*.pdb
+*.log
+*.tmp
+Thumbs.db
+Desktop.ini
+
+# Packaged archives
+*.zip
