@@ -14,8 +14,8 @@ GeminiQuotaOverlay 通过外部 Win32 窗口跟踪，将精简的 5 小时 / 7 �
 
 | 压缩包 | 体积 | 运行时依赖 | 适用人群 |
 | --- | --- | --- | --- |
-| `GeminiQuotaOverlay-<version>-win-x64-standalone.zip` | 独立便携版 | 无需预装 .NET（内置 .NET 10 运行时，复用系统 Edge WebView2） | **推荐** — 解压后直接双击 `GeminiQuotaOverlay.exe` 运行 |
-| `GeminiQuotaOverlay-<version>-win-x64-framework-dependent.zip` | 约 1.5 MB | 需本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 与 Edge WebView2 | 本机已有 .NET 10 桌面运行时、追求极小体积的用户 |
+| `GeminiQuotaOverlay-<version>-win-x64-standalone.zip` | 约 73 MB | 无需预装 .NET（自包含便携版，内置 .NET 10 运行时，复用系统 Edge WebView2） | **推荐** — 解压后直接双击 `GeminiQuotaOverlay.exe` 运行 |
+| `GeminiQuotaOverlay-<version>-win-x64-framework-dependent.zip` | 约 0.5 MB（~537 KB 压缩包，解压后约 1.5 MB） | 需本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 与 Edge WebView2 | 本机已有 .NET 10 桌面运行时、追求极小体积的用户 |
 
 ### 完整性校验（`SHA256SUMS.txt`）
 

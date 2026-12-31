@@ -14,8 +14,8 @@ Prebuilt portable packages are published on [GitHub Releases](https://github.com
 
 | Package | Size | Runtime Requirement | Recommended For |
 | --- | --- | --- | --- |
-| `GeminiQuotaOverlay-<version>-win-x64-standalone.zip` | Self-contained | None (bundles .NET 10 runtime; uses system Edge WebView2) | **Recommended** — unzip and double-click `GeminiQuotaOverlay.exe` |
-| `GeminiQuotaOverlay-<version>-win-x64-framework-dependent.zip` | ~1.5 MB | [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) + Edge WebView2 | Users who already have .NET 10 Desktop Runtime installed |
+| `GeminiQuotaOverlay-<version>-win-x64-standalone.zip` | ~73 MB | None (bundles .NET 10 runtime; uses system Edge WebView2) | **Recommended** — self-contained portable build; unzip and double-click `GeminiQuotaOverlay.exe` |
+| `GeminiQuotaOverlay-<version>-win-x64-framework-dependent.zip` | ~0.5 MB (~537 KB zip; ~1.5 MB extracted) | [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) + Edge WebView2 | Users who already have .NET 10 Desktop Runtime installed |
 
 ### Verify Download Integrity (`SHA256SUMS.txt`)
 
