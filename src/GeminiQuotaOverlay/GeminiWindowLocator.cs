@@ -49,19 +49,24 @@ internal static class GeminiWindowLocator
         return found;
     }
 
+    public static bool IsPrimaryCustomFrameWindow(IntPtr hwnd) =>
+        !NativeMethods.HasSystemMenuStyle(hwnd);
+
+    public static bool HasGeminiTitle(IntPtr hwnd) =>
+        NativeMethods.TryGetWindowTitle(hwnd).Contains("Gemini", StringComparison.OrdinalIgnoreCase);
+
     public static IntPtr FindMainWindow()
     {
         var pidPathCache = new Dictionary<uint, string?>();
         var bestHwnd = IntPtr.Zero;
+        var bestIsCustomFrame = false;
         var bestIsOfficial = false;
+        var bestHasGeminiTitle = false;
         long bestArea = -1;
 
         NativeMethods.EnumWindows((hwnd, _) =>
         {
-            if (!NativeMethods.IsWindowVisible(hwnd) ||
-                NativeMethods.IsIconic(hwnd) ||
-                NativeMethods.IsWindowCloaked(hwnd) ||
-                NativeMethods.IsOwnedOrDialogWindow(hwnd))
+            if (!IsTargetDisplayable(hwnd, out var rect))
             {
                 return true;
             }
@@ -84,12 +89,9 @@ internal static class GeminiWindowLocator
                 return true;
             }
 
-            if (!NativeMethods.TryGetVisibleFrameBounds(hwnd, out var rect))
-            {
-                return true;
-            }
-
-            if (!MeetsMinimumMainWindowSize(hwnd, rect))
+            var isCustomFrame = IsPrimaryCustomFrameWindow(hwnd);
+            var hasGeminiTitle = HasGeminiTitle(hwnd);
+            if (!isCustomFrame && !hasGeminiTitle)
             {
                 return true;
             }
@@ -97,12 +99,21 @@ internal static class GeminiWindowLocator
             var isOfficial = imagePath.Contains(OfficialPathMarker, StringComparison.OrdinalIgnoreCase);
             var area = (long)rect.Width * rect.Height;
 
-            if (bestHwnd == IntPtr.Zero ||
-                (isOfficial && !bestIsOfficial) ||
-                (isOfficial == bestIsOfficial && area > bestArea))
+            if (IsBetterCandidate(
+                isCustomFrame,
+                isOfficial,
+                hasGeminiTitle,
+                area,
+                bestHwnd,
+                bestIsCustomFrame,
+                bestIsOfficial,
+                bestHasGeminiTitle,
+                bestArea))
             {
                 bestHwnd = hwnd;
+                bestIsCustomFrame = isCustomFrame;
                 bestIsOfficial = isOfficial;
+                bestHasGeminiTitle = hasGeminiTitle;
                 bestArea = area;
             }
 
@@ -123,8 +134,73 @@ internal static class GeminiWindowLocator
 
         NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
         var path = NativeMethods.TryGetProcessImagePath(pid);
-        return !string.IsNullOrEmpty(path) &&
-               path.EndsWith(TargetExeSuffix, StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(path) ||
+            !path.EndsWith(TargetExeSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (NativeMethods.HasSystemMenuStyle(hwnd) && !HasGeminiTitle(hwnd))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public static bool CanForegroundWindowTakeOver(IntPtr candidateHwnd, IntPtr currentTargetHwnd)
+    {
+        if (candidateHwnd == IntPtr.Zero ||
+            !IsValidTargetWindow(candidateHwnd) ||
+            !IsTargetDisplayable(candidateHwnd, out _))
+        {
+            return false;
+        }
+
+        if (currentTargetHwnd != IntPtr.Zero &&
+            IsValidTargetWindow(currentTargetHwnd) &&
+            IsTargetDisplayable(currentTargetHwnd, out _) &&
+            IsPrimaryCustomFrameWindow(currentTargetHwnd) &&
+            !IsPrimaryCustomFrameWindow(candidateHwnd))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsBetterCandidate(
+        bool isCustomFrame,
+        bool isOfficial,
+        bool hasGeminiTitle,
+        long area,
+        IntPtr bestHwnd,
+        bool bestIsCustomFrame,
+        bool bestIsOfficial,
+        bool bestHasGeminiTitle,
+        long bestArea)
+    {
+        if (bestHwnd == IntPtr.Zero)
+        {
+            return true;
+        }
+
+        if (isCustomFrame != bestIsCustomFrame)
+        {
+            return isCustomFrame;
+        }
+
+        if (isOfficial != bestIsOfficial)
+        {
+            return isOfficial;
+        }
+
+        if (hasGeminiTitle != bestHasGeminiTitle)
+        {
+            return hasGeminiTitle;
+        }
+
+        return area > bestArea;
     }
 
     public static bool IsTargetDisplayable(IntPtr hwnd, out NativeMethods.RECT bounds)

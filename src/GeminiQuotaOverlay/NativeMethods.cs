@@ -5,7 +5,10 @@ namespace GeminiQuotaOverlay;
 
 internal static class NativeMethods
 {
+    public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
+
+    public const long WS_SYSMENU = 0x00080000L;
 
     public const int WS_EX_DLGMODALFRAME = 0x00000001;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
@@ -132,6 +135,12 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -279,6 +288,35 @@ internal static class NativeMethods
         return GetWindowRect(hwnd, out rect) && rect.Width > 0 && rect.Height > 0;
     }
 
+    public static bool HasSystemMenuStyle(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        return (style & WS_SYSMENU) != 0;
+    }
+
+    public static string TryGetWindowTitle(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return string.Empty;
+        }
+
+        var length = GetWindowTextLength(hwnd);
+        if (length <= 0)
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(length + 1);
+        var copied = GetWindowText(hwnd, sb, sb.Capacity);
+        return copied > 0 ? sb.ToString() : string.Empty;
+    }
+
     public static bool IsOwnedOrDialogWindow(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero)
@@ -292,7 +330,7 @@ internal static class NativeMethods
         }
 
         var exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
-        return (exStyle & WS_EX_DLGMODALFRAME) != 0;
+        return (exStyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW)) != 0;
     }
 
     public static bool IsWindowCloaked(IntPtr hwnd)

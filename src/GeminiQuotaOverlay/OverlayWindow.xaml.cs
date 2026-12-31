@@ -571,8 +571,7 @@ public partial class OverlayWindow : Window
         if (eventType == NativeMethods.EVENT_SYSTEM_FOREGROUND)
         {
             if (hwnd != _targetHwnd &&
-                GeminiWindowLocator.IsValidTargetWindow(hwnd) &&
-                GeminiWindowLocator.IsTargetDisplayable(hwnd, out _))
+                GeminiWindowLocator.CanForegroundWindowTakeOver(hwnd, _targetHwnd))
             {
                 AttachTargetWindow(hwnd);
             }
@@ -646,7 +645,8 @@ public partial class OverlayWindow : Window
                     EnsureTargetProcessHooks(pid);
                     UpdateRebindTimerInterval();
 
-                    if (!GeminiWindowLocator.IsTargetDisplayable(_targetHwnd, out _))
+                    if (!GeminiWindowLocator.IsValidTargetWindow(_targetHwnd) ||
+                        !GeminiWindowLocator.IsTargetDisplayable(_targetHwnd, out _))
                     {
                         var candidate = GeminiWindowLocator.FindMainWindow();
                         if (candidate != IntPtr.Zero && candidate != _targetHwnd)
