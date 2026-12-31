@@ -38,7 +38,9 @@ Get-Content .\SHA256SUMS.txt
 
 ## 界面预览
 
-> 预览截图计划后续补充至 `docs/assets/` 目录。
+| 浅色主题（Light） | 深色主题（Dark） |
+| :---: | :---: |
+| ![GeminiQuotaOverlay 浅色主题预览](docs/assets/preview-light.png) | ![GeminiQuotaOverlay 深色主题预览](docs/assets/preview-dark.png) |
 
 ---
 

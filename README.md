@@ -38,7 +38,9 @@ Confirm the lowercase SHA-256 hex digest matches the corresponding entry in `SHA
 
 ## Preview
 
-> Preview screenshots will be added under `docs/assets/` in an upcoming documentation update.
+| Light Theme | Dark Theme |
+| :---: | :---: |
+| ![GeminiQuotaOverlay Light Theme](docs/assets/preview-light.png) | ![GeminiQuotaOverlay Dark Theme](docs/assets/preview-dark.png) |
 
 ---
 
