@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -13,15 +14,22 @@ public partial class App : System.Windows.Application
     private OverlayConfig _config = null!;
     private ThemeService? _themeService;
     private HiddenQuotaEngine? _quotaEngine;
+    private UpdateChecker? _updateChecker;
     private DetailCardWindow? _detailCard;
     private OverlayWindow? _overlayWindow;
     private TrayHost? _trayHost;
     private LoginWindow? _activeLoginWindow;
+    private DispatcherTimer? _localTickTimer;
+    private DispatcherTimer? _firstRunHintTimer;
 
     private bool _isGeminiRunning;
     private bool _isHiddenByUser;
     private bool _isStartupEnabled;
+    private bool _firstRunHintShown;
     private bool _isExiting;
+    private AvailableUpdateInfo? _availableUpdate;
+    private double? _prevObserved5hRatio;
+    private double? _prevObserved7dRatio;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -60,8 +68,12 @@ public partial class App : System.Windows.Application
             onManualRefresh: () => OnMenuManualRefresh(),
             onTogglePillVisibility: OnTogglePillVisibility,
             onSelectTheme: OnSelectTheme,
+            onSelectAnchorPreset: OnSelectAnchorPreset,
+            onTogglePacingTick: OnTogglePacingTick,
+            onToggleNotifyReset: OnToggleNotifyReset,
             onOpenLogin: OnOpenLoginWindow,
             onToggleStartup: OnToggleStartup,
+            onOpenUpdateRelease: OnOpenUpdateRelease,
             onExitRequested: ExitApplication);
 
         _trayHost = new TrayHost(
@@ -70,9 +82,12 @@ public partial class App : System.Windows.Application
             onManualRefresh: () => Dispatcher.Invoke(OnMenuManualRefresh),
             onTogglePillVisibility: () => Dispatcher.Invoke(OnTogglePillVisibility),
             onSelectTheme: pref => Dispatcher.Invoke(() => OnSelectTheme(pref)),
+            onSelectAnchorPreset: preset => Dispatcher.Invoke(() => OnSelectAnchorPreset(preset)),
+            onToggleNotifyReset: enable => Dispatcher.Invoke(() => OnToggleNotifyReset(enable)),
             onOpenLogin: () => Dispatcher.Invoke(OnOpenLoginWindow),
-            onResetPosition: () => Dispatcher.Invoke(() => _overlayWindow?.ResetToDefaultPosition()),
+            onResetPosition: () => Dispatcher.Invoke(OnResetPosition),
             onToggleStartup: enable => Dispatcher.Invoke(() => OnToggleStartup(enable)),
+            onOpenUpdateRelease: () => Dispatcher.Invoke(OnOpenUpdateRelease),
             onExit: () => Dispatcher.Invoke(ExitApplication));
 
         ApplyPaletteToAll(_themeService.CurrentPalette);
@@ -82,6 +97,73 @@ public partial class App : System.Windows.Application
         MainWindow = _overlayWindow;
         _detailCard.Show();
         _overlayWindow.Show();
+
+        // 每 60 秒本地刷新托盘悬停倒计时与微胶囊配速刻度（零网络请求）
+        _localTickTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(60)
+        };
+        _localTickTimer.Tick += (_, _) => OnLocalMinuteTick();
+        _localTickTimer.Start();
+
+        // 首启零迷茫轻提示：延迟 2 秒检查，仅当尚无数据且未附着可见 Gemini 主窗时提示一次
+        _firstRunHintTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(2)
+        };
+        _firstRunHintTimer.Tick += FirstRunHintTimer_Tick;
+        _firstRunHintTimer.Start();
+
+        // 24h 极克制新版检查（启动延迟 15s 首次静默检查，绝不弹窗）
+        _updateChecker = new UpdateChecker();
+        _updateChecker.UpdateAvailable += OnUpdateAvailable;
+        _updateChecker.Start();
+    }
+
+    private void OnLocalMinuteTick()
+    {
+        if (_isExiting)
+        {
+            return;
+        }
+
+        SyncTrayTooltip();
+        _overlayWindow?.RefreshPacingTicks();
+    }
+
+    private void FirstRunHintTimer_Tick(object? sender, EventArgs e)
+    {
+        _firstRunHintTimer?.Stop();
+
+        if (_isExiting || _firstRunHintShown)
+        {
+            return;
+        }
+
+        var snap = _quotaEngine?.CurrentSnapshot ?? QuotaSnapshot.Initial;
+        var hasVisibleGemini = _overlayWindow?.HasAttachedVisibleGemini == true;
+        if (!snap.HasAnyData && !hasVisibleGemini)
+        {
+            _firstRunHintShown = true;
+            _trayHost?.ShowBalloonTip(
+                title: "Gemini 额度",
+                text: "已在后台就绪，打开 Gemini 自动贴附；双击托盘可显隐或登录",
+                timeoutMs: 4000);
+        }
+    }
+
+    private void OnUpdateAvailable(AvailableUpdateInfo info)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_isExiting)
+            {
+                return;
+            }
+
+            _availableUpdate = info;
+            SyncMenus();
+        });
     }
 
     private void OnGeminiStateChanged(bool isRunning, bool isForeground)
@@ -95,10 +177,62 @@ public partial class App : System.Windows.Application
     {
         Dispatcher.Invoke(() =>
         {
+            CheckAndNotifyQuotaReset(snapshot);
             _overlayWindow?.UpdateSnapshot(snapshot);
             _detailCard?.UpdateSnapshot(snapshot);
             SyncMenus();
         });
+    }
+
+    private void CheckAndNotifyQuotaReset(QuotaSnapshot snapshot)
+    {
+        if (snapshot.Status == QuotaStateStatus.LoginRequired)
+        {
+            return;
+        }
+
+        var reset5h = false;
+        if (snapshot.FiveHourly is QuotaPoolSnapshot p5)
+        {
+            var curr5 = Math.Clamp(p5.RemainingRatio, 0.0, 1.0);
+            if (_prevObserved5hRatio is double prev5 &&
+                _config.NotifyOnQuotaReset &&
+                prev5 < 0.15 &&
+                curr5 >= 0.99)
+            {
+                reset5h = true;
+            }
+
+            _prevObserved5hRatio = curr5;
+        }
+
+        var reset7d = false;
+        if (snapshot.Weekly is QuotaPoolSnapshot p7)
+        {
+            var curr7 = Math.Clamp(p7.RemainingRatio, 0.0, 1.0);
+            if (_prevObserved7dRatio is double prev7 &&
+                _config.NotifyOnQuotaReset &&
+                prev7 < 0.15 &&
+                curr7 >= 0.99)
+            {
+                reset7d = true;
+            }
+
+            _prevObserved7dRatio = curr7;
+        }
+
+        if (reset5h && reset7d)
+        {
+            _trayHost?.ShowBalloonTip("Gemini 额度", "Gemini 5h 与 7d 额度已重置恢复至 100%", 4000);
+        }
+        else if (reset5h)
+        {
+            _trayHost?.ShowBalloonTip("Gemini 额度", "Gemini 5h 额度已重置恢复至 100%", 4000);
+        }
+        else if (reset7d)
+        {
+            _trayHost?.ShowBalloonTip("Gemini 额度", "Gemini 7d 额度已重置恢复至 100%", 4000);
+        }
     }
 
     private void OnThemePaletteChanged(ThemePalette palette)
@@ -145,6 +279,54 @@ public partial class App : System.Windows.Application
             ApplyPaletteToAll(_themeService.CurrentPalette);
         }
         SyncMenus();
+    }
+
+    private void OnSelectAnchorPreset(string preset)
+    {
+        _overlayWindow?.ApplyAnchorPresetAndSync(preset);
+        SyncMenus();
+    }
+
+    private void OnResetPosition()
+    {
+        _overlayWindow?.ResetToDefaultPosition();
+        SyncMenus();
+    }
+
+    private void OnTogglePacingTick(bool enable)
+    {
+        _config.ShowPacingTick = enable;
+        _config.Save();
+        _overlayWindow?.RefreshPacingTicks();
+        SyncMenus();
+    }
+
+    private void OnToggleNotifyReset(bool enable)
+    {
+        _config.NotifyOnQuotaReset = enable;
+        _config.Save();
+        SyncMenus();
+    }
+
+    private void OnOpenUpdateRelease()
+    {
+        var url = _availableUpdate?.ReleaseUrl;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch
+        {
+            // 打开浏览器失败时静默忽略
+        }
     }
 
     private void OnTrayDoubleClick()
@@ -194,6 +376,9 @@ public partial class App : System.Windows.Application
                 : null,
             onControllerReady: () => _quotaEngine?.NotifyLoginControllerReady(),
             onControllerDisposed: () => _quotaEngine?.NotifyLoginControllerDisposed(),
+            onSyncHttpSessionAsync: _quotaEngine is not null
+                ? (webView, url) => _quotaEngine.SyncHttpSessionFromWebViewAsync(webView, url)
+                : null,
             initialUsageUrl: _config.EffectiveUsageUrl);
         _activeLoginWindow = loginWin;
         loginWin.Closed += (_, _) =>
@@ -232,13 +417,115 @@ public partial class App : System.Windows.Application
             statusSummary: summary,
             isHiddenByUser: _isHiddenByUser,
             themePreference: _config.ThemePreference,
-            isStartupEnabled: _isStartupEnabled);
+            anchorPreset: _config.NormalizedAnchorPreset,
+            showPacingTick: _config.ShowPacingTick,
+            notifyOnQuotaReset: _config.NotifyOnQuotaReset,
+            isStartupEnabled: _isStartupEnabled,
+            availableUpdate: _availableUpdate);
 
         _trayHost?.UpdateMenuState(
             statusSummary: summary,
             isHiddenByUser: _isHiddenByUser,
             themePreference: _config.ThemePreference,
-            isStartupEnabled: _isStartupEnabled);
+            anchorPreset: _config.NormalizedAnchorPreset,
+            notifyOnQuotaReset: _config.NotifyOnQuotaReset,
+            isStartupEnabled: _isStartupEnabled,
+            availableUpdate: _availableUpdate);
+
+        SyncTrayTooltip();
+    }
+
+    private void SyncTrayTooltip()
+    {
+        _trayHost?.UpdateTooltip(BuildTrayTooltip());
+    }
+
+    private string BuildTrayTooltip()
+    {
+        var snap = _quotaEngine?.CurrentSnapshot ?? QuotaSnapshot.Initial;
+
+        if (snap.Status == QuotaStateStatus.LoginRequired)
+        {
+            return "Gemini 额度 | 需重新登录";
+        }
+
+        if (snap.HasAnyData)
+        {
+            var now = DateTimeOffset.Now;
+            var part5 = FormatTrayPool5h(snap.FiveHourly, now);
+            var part7 = FormatTrayPool7d(snap.Weekly);
+            return $"Gemini 额度 | {part5} · {part7}";
+        }
+
+        if (!_isGeminiRunning)
+        {
+            return "Gemini 额度 | 等待 Gemini 启动";
+        }
+
+        if (snap.Status is QuotaStateStatus.Loading or QuotaStateStatus.Refreshing)
+        {
+            return "Gemini 额度 | 正在同步额度...";
+        }
+
+        if (snap.Status == QuotaStateStatus.CachedWithError)
+        {
+            return "Gemini 额度 | 更新失败，等待重试";
+        }
+
+        return "Gemini 额度 | 等待同步";
+    }
+
+    private static string FormatTrayPool5h(QuotaPoolSnapshot? pool, DateTimeOffset nowLocal)
+    {
+        if (pool is null)
+        {
+            return "5h --%";
+        }
+
+        var pct = (int)Math.Round(Math.Clamp(pool.RemainingRatio * 100.0, 0.0, 100.0), MidpointRounding.AwayFromZero);
+        if (pool.WindowRefreshesAtLocal is not DateTimeOffset resetAt)
+        {
+            return $"5h {pct}%";
+        }
+
+        var diff = resetAt - nowLocal;
+        if (diff <= TimeSpan.Zero)
+        {
+            return $"5h {pct}%";
+        }
+
+        var totalHours = (int)diff.TotalHours;
+        var minutes = diff.Minutes;
+        string countdown;
+        if (totalHours > 0 && minutes > 0)
+        {
+            countdown = $"{totalHours}h{minutes}m";
+        }
+        else if (totalHours > 0)
+        {
+            countdown = $"{totalHours}h";
+        }
+        else if (diff.TotalMinutes >= 1.0)
+        {
+            countdown = $"{(int)diff.TotalMinutes}m";
+        }
+        else
+        {
+            countdown = "<1m";
+        }
+
+        return $"5h {pct}%({countdown})";
+    }
+
+    private static string FormatTrayPool7d(QuotaPoolSnapshot? pool)
+    {
+        if (pool is null)
+        {
+            return "7d --%";
+        }
+
+        var pct = (int)Math.Round(Math.Clamp(pool.RemainingRatio * 100.0, 0.0, 100.0), MidpointRounding.AwayFromZero);
+        return $"7d {pct}%";
     }
 
     private string BuildStatusSummary()
@@ -304,6 +591,32 @@ public partial class App : System.Windows.Application
 
     private void CleanupCriticalResources()
     {
+        try
+        {
+            _localTickTimer?.Stop();
+            _localTickTimer = null;
+            _firstRunHintTimer?.Stop();
+            _firstRunHintTimer = null;
+        }
+        catch
+        {
+            // 忽略定时器停止异常
+        }
+
+        try
+        {
+            if (_updateChecker is not null)
+            {
+                _updateChecker.UpdateAvailable -= OnUpdateAvailable;
+                _updateChecker.Dispose();
+                _updateChecker = null;
+            }
+        }
+        catch
+        {
+            // 忽略更新检查器释放异常
+        }
+
         try
         {
             _quotaEngine?.Dispose();

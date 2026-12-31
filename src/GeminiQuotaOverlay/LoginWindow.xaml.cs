@@ -11,6 +11,7 @@ public partial class LoginWindow : Window
     private readonly Func<CancellationToken, Task<CoreWebView2Environment>>? _getSharedEnvironmentAsync;
     private readonly Action? _onControllerReady;
     private readonly Action? _onControllerDisposed;
+    private readonly Func<CoreWebView2, string?, Task<bool>>? _onSyncHttpSessionAsync;
     private readonly string _initialUsageUrl;
 
     private bool _checkingUsageReady;
@@ -28,6 +29,7 @@ public partial class LoginWindow : Window
             getSharedEnvironmentAsync: null,
             onControllerReady: null,
             onControllerDisposed: null,
+            onSyncHttpSessionAsync: null,
             initialUsageUrl: null)
     {
     }
@@ -36,11 +38,13 @@ public partial class LoginWindow : Window
         Func<CancellationToken, Task<CoreWebView2Environment>>? getSharedEnvironmentAsync,
         Action? onControllerReady,
         Action? onControllerDisposed,
+        Func<CoreWebView2, string?, Task<bool>>? onSyncHttpSessionAsync,
         string? initialUsageUrl)
     {
         _getSharedEnvironmentAsync = getSharedEnvironmentAsync;
         _onControllerReady = onControllerReady;
         _onControllerDisposed = onControllerDisposed;
+        _onSyncHttpSessionAsync = onSyncHttpSessionAsync;
         _initialUsageUrl = HiddenQuotaEngine.NormalizeUsageUrl(initialUsageUrl);
 
         InitializeComponent();
@@ -180,11 +184,27 @@ public partial class LoginWindow : Window
                 LoginSucceeded = true;
                 ExtractedPools = extracted;
                 DetectedUsageUrl = HiddenQuotaEngine.NormalizeUsageUrl(Browser.CoreWebView2?.Source ?? source);
-                TxtHint.Text = "已检测到有效用量数据，正在切换回静默模式...";
-                await Task.Delay(350);
+
+                if (_onSyncHttpSessionAsync is not null && Browser.CoreWebView2 is not null)
+                {
+                    try
+                    {
+                        await _onSyncHttpSessionAsync(Browser.CoreWebView2, DetectedUsageUrl);
+                    }
+                    catch
+                    {
+                        // 会话同步失败时仍按既有 WebView2 流程继续
+                    }
+                }
+
                 if (!_isClosed)
                 {
-                    Close();
+                    TxtHint.Text = "已检测到有效用量数据，正在切换回静默模式...";
+                    await Task.Delay(350);
+                    if (!_isClosed)
+                    {
+                        Close();
+                    }
                 }
             }
         }
@@ -198,15 +218,29 @@ public partial class LoginWindow : Window
         }
     }
 
-    private void BtnDone_Click(object sender, RoutedEventArgs e)
+    private async void BtnDone_Click(object sender, RoutedEventArgs e)
     {
         var currentSource = Browser.CoreWebView2?.Source;
         if (HiddenQuotaEngine.IsUsagePagePath(currentSource))
         {
             DetectedUsageUrl = HiddenQuotaEngine.NormalizeUsageUrl(currentSource);
+            if (_onSyncHttpSessionAsync is not null && Browser.CoreWebView2 is not null)
+            {
+                try
+                {
+                    await _onSyncHttpSessionAsync(Browser.CoreWebView2, DetectedUsageUrl);
+                }
+                catch
+                {
+                    // 忽略关闭前同步异常
+                }
+            }
         }
 
-        Close();
+        if (!_isClosed)
+        {
+            Close();
+        }
     }
 
     private void LoginWindow_Closed(object? sender, EventArgs e)

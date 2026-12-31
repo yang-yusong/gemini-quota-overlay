@@ -101,6 +101,16 @@
                                                   VerticalAlignment="Center"
                                                   Visibility="Collapsed" />
 
+                                            <!-- 新版本薄荷玉石绿小圆点指示 -->
+                                            <Ellipse x:Name="UpdateDotGlyph"
+                                                     Grid.Column="0"
+                                                     Width="6"
+                                                     Height="6"
+                                                     Fill="{DynamicResource MenuAccentBrush}"
+                                                     HorizontalAlignment="Center"
+                                                     VerticalAlignment="Center"
+                                                     Visibility="Collapsed" />
+
                                             <ContentPresenter x:Name="HeaderHost"
                                                               Grid.Column="1"
                                                               ContentSource="Header"
@@ -112,6 +122,9 @@
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsChecked" Value="True">
                                             <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible" />
+                                        </Trigger>
+                                        <Trigger Property="Tag" Value="UpdateBadge">
+                                            <Setter TargetName="UpdateDotGlyph" Property="Visibility" Value="Visible" />
                                         </Trigger>
                                         <MultiTrigger>
                                             <MultiTrigger.Conditions>
@@ -311,12 +324,19 @@
                 <MenuItem x:Name="MenuStatusItem" Header="哨兵待机中（等待 Gemini 启动）" IsEnabled="False" />
                 <Separator />
                 <MenuItem Header="立即刷新额度" Click="MenuRefresh_Click" />
-                <MenuItem x:Name="MenuToggleVisibleItem" Header="隐藏微胶囊" Click="MenuToggleVisible_Click" />
+                <MenuItem x:Name="MenuToggleVisibleItem" Header="隐藏微胶囊 (Alt+Shift+Q)" Click="MenuToggleVisible_Click" />
                 <MenuItem Header="外观主题">
                     <MenuItem x:Name="MenuThemeSystem" Header="跟随系统" IsCheckable="True" Click="MenuThemeSystem_Click" />
                     <MenuItem x:Name="MenuThemeLight" Header="浅色" IsCheckable="True" Click="MenuThemeLight_Click" />
                     <MenuItem x:Name="MenuThemeDark" Header="深色" IsCheckable="True" Click="MenuThemeDark_Click" />
                 </MenuItem>
+                <MenuItem Header="停靠位置">
+                    <MenuItem x:Name="MenuAnchorBottomLeft" Header="左下（默认）" IsCheckable="True" Click="MenuAnchorBottomLeft_Click" />
+                    <MenuItem x:Name="MenuAnchorTopLeft" Header="左上" IsCheckable="True" Click="MenuAnchorTopLeft_Click" />
+                    <MenuItem x:Name="MenuAnchorTopRight" Header="右上" IsCheckable="True" Click="MenuAnchorTopRight_Click" />
+                </MenuItem>
+                <MenuItem x:Name="MenuPacingTickItem" Header="进度条时间参考线" IsCheckable="True" Click="MenuPacingTick_Click" />
+                <MenuItem x:Name="MenuNotifyResetItem" Header="额度重置时通知" IsCheckable="True" Click="MenuNotifyReset_Click" />
                 <MenuItem Header="登录 / 重新登录 Google" Click="MenuLogin_Click" />
                 <MenuItem Header="重置默认位置" Click="MenuResetPosition_Click" />
                 <Separator />
@@ -326,6 +346,12 @@
                           Click="MenuStartup_Click" />
                 <Separator />
                 <MenuItem Header="退出" Click="MenuExit_Click" />
+                <Separator x:Name="MenuUpdateSeparator" Visibility="Collapsed" />
+                <MenuItem x:Name="MenuUpdateItem"
+                          Tag="UpdateBadge"
+                          Header="发现新版本"
+                          Visibility="Collapsed"
+                          Click="MenuUpdate_Click" />
             </ContextMenu>
         </Border.ContextMenu>
 
@@ -369,21 +395,35 @@
                                FontWeight="SemiBold"
                                VerticalAlignment="Center" />
 
-                    <Border x:Name="Track5h"
-                            Grid.Column="1"
-                            Height="3"
-                            Margin="4,0,4,0"
-                            CornerRadius="1.5"
-                            VerticalAlignment="Center"
-                            ClipToBounds="True">
-                        <Grid>
+                    <Grid Grid.Column="1" Margin="4,0,4,0" VerticalAlignment="Center" Height="5">
+                        <Border x:Name="Track5h"
+                                Height="3"
+                                CornerRadius="1.5"
+                                VerticalAlignment="Center"
+                                ClipToBounds="True">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="Col5hFill" Width="0*" />
+                                    <ColumnDefinition x:Name="Col5hEmpty" Width="100*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="Fill5h" Grid.Column="0" CornerRadius="1.5" />
+                            </Grid>
+                        </Border>
+                        <Grid x:Name="PacingTick5hHost" IsHitTestVisible="False" Visibility="Collapsed">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition x:Name="Col5hFill" Width="0*" />
-                                <ColumnDefinition x:Name="Col5hEmpty" Width="100*" />
+                                <ColumnDefinition x:Name="Col5hTickLeft" Width="50*" />
+                                <ColumnDefinition Width="1" />
+                                <ColumnDefinition x:Name="Col5hTickRight" Width="50*" />
                             </Grid.ColumnDefinitions>
-                            <Border x:Name="Fill5h" Grid.Column="0" CornerRadius="1.5" />
+                            <Border x:Name="PacingTick5h"
+                                    Grid.Column="1"
+                                    Width="1"
+                                    Height="5"
+                                    CornerRadius="0.5"
+                                    VerticalAlignment="Center"
+                                    SnapsToDevicePixels="True" />
                         </Grid>
-                    </Border>
+                    </Grid>
 
                     <TextBlock x:Name="Txt5hPct"
                                Grid.Column="2"
@@ -412,21 +452,35 @@
                                FontWeight="SemiBold"
                                VerticalAlignment="Center" />
 
-                    <Border x:Name="Track7d"
-                            Grid.Column="1"
-                            Height="3"
-                            Margin="4,0,4,0"
-                            CornerRadius="1.5"
-                            VerticalAlignment="Center"
-                            ClipToBounds="True">
-                        <Grid>
+                    <Grid Grid.Column="1" Margin="4,0,4,0" VerticalAlignment="Center" Height="5">
+                        <Border x:Name="Track7d"
+                                Height="3"
+                                CornerRadius="1.5"
+                                VerticalAlignment="Center"
+                                ClipToBounds="True">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="Col7dFill" Width="0*" />
+                                    <ColumnDefinition x:Name="Col7dEmpty" Width="100*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="Fill7d" Grid.Column="0" CornerRadius="1.5" />
+                            </Grid>
+                        </Border>
+                        <Grid x:Name="PacingTick7dHost" IsHitTestVisible="False" Visibility="Collapsed">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition x:Name="Col7dFill" Width="0*" />
-                                <ColumnDefinition x:Name="Col7dEmpty" Width="100*" />
+                                <ColumnDefinition x:Name="Col7dTickLeft" Width="50*" />
+                                <ColumnDefinition Width="1" />
+                                <ColumnDefinition x:Name="Col7dTickRight" Width="50*" />
                             </Grid.ColumnDefinitions>
-                            <Border x:Name="Fill7d" Grid.Column="0" CornerRadius="1.5" />
+                            <Border x:Name="PacingTick7d"
+                                    Grid.Column="1"
+                                    Width="1"
+                                    Height="5"
+                                    CornerRadius="0.5"
+                                    VerticalAlignment="Center"
+                                    SnapsToDevicePixels="True" />
                         </Grid>
-                    </Border>
+                    </Grid>
 
                     <TextBlock x:Name="Txt7dPct"
                                Grid.Column="2"

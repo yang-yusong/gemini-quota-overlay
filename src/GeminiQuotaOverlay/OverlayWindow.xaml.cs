@@ -15,6 +15,9 @@ public partial class OverlayWindow : Window
     private const double PillHeightDip = 34.0;
     private const double MenuShadowMarginDip = 10.0;
     private const double MenuGapFromPillDip = 7.0;
+    private const int ToggleVisibilityHotKeyId = 0x4751;
+    private const double FiveHourWindowSeconds = 5.0 * 3600.0;
+    private const double WeeklyWindowSeconds = 7.0 * 86400.0;
     private static readonly Duration MenuOpenAnimDuration = new(TimeSpan.FromMilliseconds(100));
     private static readonly TimeSpan AttachedPollInterval = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan IdlePollInterval = TimeSpan.FromMilliseconds(2500);
@@ -26,8 +29,12 @@ public partial class OverlayWindow : Window
     private readonly Action _onManualRefresh;
     private readonly Action _onTogglePillVisibility;
     private readonly Action<ThemePreference> _onSelectTheme;
+    private readonly Action<string> _onSelectAnchorPreset;
+    private readonly Action<bool> _onTogglePacingTick;
+    private readonly Action<bool> _onToggleNotifyReset;
     private readonly Action _onOpenLogin;
     private readonly Action<bool> _onToggleStartup;
+    private readonly Action _onOpenUpdateRelease;
     private readonly Action _onExitRequested;
 
     private readonly NativeMethods.WinEventDelegate _winEventProc;
@@ -48,6 +55,7 @@ public partial class OverlayWindow : Window
 
     private IntPtr _overlayHwnd;
     private IntPtr _targetHwnd;
+    private bool _hotKeyRegistered;
     private bool _isGeminiProcessRunning;
     private bool _wasGeminiForeground;
     private bool _hasReportedGeminiState;
@@ -79,6 +87,10 @@ public partial class OverlayWindow : Window
 
     public bool IsAttachedToGemini => _targetHwnd != IntPtr.Zero;
 
+    public bool HasAttachedVisibleGemini =>
+        _targetHwnd != IntPtr.Zero &&
+        GeminiWindowLocator.IsTargetDisplayable(_targetHwnd, out _);
+
     public OverlayWindow(
         OverlayConfig config,
         DetailCardWindow detailCard,
@@ -87,8 +99,12 @@ public partial class OverlayWindow : Window
         Action onManualRefresh,
         Action onTogglePillVisibility,
         Action<ThemePreference> onSelectTheme,
+        Action<string> onSelectAnchorPreset,
+        Action<bool> onTogglePacingTick,
+        Action<bool> onToggleNotifyReset,
         Action onOpenLogin,
         Action<bool> onToggleStartup,
+        Action onOpenUpdateRelease,
         Action onExitRequested)
     {
         _config = config;
@@ -98,8 +114,12 @@ public partial class OverlayWindow : Window
         _onManualRefresh = onManualRefresh;
         _onTogglePillVisibility = onTogglePillVisibility;
         _onSelectTheme = onSelectTheme;
+        _onSelectAnchorPreset = onSelectAnchorPreset;
+        _onTogglePacingTick = onTogglePacingTick;
+        _onToggleNotifyReset = onToggleNotifyReset;
         _onOpenLogin = onOpenLogin;
         _onToggleStartup = onToggleStartup;
+        _onOpenUpdateRelease = onOpenUpdateRelease;
         _onExitRequested = onExitRequested;
 
         InitializeComponent();
@@ -172,6 +192,20 @@ public partial class OverlayWindow : Window
         {
             source.AddHook(WndProc);
         }
+
+        // 注册全局隐身快捷键 Alt + Shift + Q；若被其他程序占用则静默跳过
+        try
+        {
+            _hotKeyRegistered = NativeMethods.RegisterHotKey(
+                _overlayHwnd,
+                ToggleVisibilityHotKeyId,
+                NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT | NativeMethods.MOD_NOREPEAT,
+                NativeMethods.VK_Q);
+        }
+        catch
+        {
+            _hotKeyRegistered = false;
+        }
     }
 
     private void OverlayWindow_Loaded(object sender, RoutedEventArgs e)
@@ -200,6 +234,20 @@ public partial class OverlayWindow : Window
 
     private void OverlayWindow_Closed(object? sender, EventArgs e)
     {
+        if (_hotKeyRegistered && _overlayHwnd != IntPtr.Zero)
+        {
+            try
+            {
+                NativeMethods.UnregisterHotKey(_overlayHwnd, ToggleVisibilityHotKeyId);
+            }
+            catch
+            {
+                // 忽略热键释放异常
+            }
+
+            _hotKeyRegistered = false;
+        }
+
         _rebindTimer.Stop();
         StopMenuDismissMonitors();
         CloseContextMenuIfOpen();
@@ -218,6 +266,13 @@ public partial class OverlayWindow : Window
             return new IntPtr(NativeMethods.MA_NOACTIVATE);
         }
 
+        if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == ToggleVisibilityHotKeyId)
+        {
+            handled = true;
+            _onTogglePillVisibility();
+            return IntPtr.Zero;
+        }
+
         return IntPtr.Zero;
     }
 
@@ -232,10 +287,12 @@ public partial class OverlayWindow : Window
         Txt5hLabel.Foreground = palette.LabelForeground;
         Txt5hPct.Foreground = palette.ValueForeground;
         Track5h.Background = palette.TrackBackground;
+        PacingTick5h.Background = palette.PacingTickBrush;
 
         Txt7dLabel.Foreground = palette.LabelForeground;
         Txt7dPct.Foreground = palette.ValueForeground;
         Track7d.Background = palette.TrackBackground;
+        PacingTick7d.Background = palette.PacingTickBrush;
 
         ApplyThemeToContextMenu(palette);
         UpdateQuotaVisuals();
@@ -340,14 +397,45 @@ public partial class OverlayWindow : Window
         string statusSummary,
         bool isHiddenByUser,
         ThemePreference themePreference,
-        bool isStartupEnabled)
+        string anchorPreset,
+        bool showPacingTick,
+        bool notifyOnQuotaReset,
+        bool isStartupEnabled,
+        AvailableUpdateInfo? availableUpdate)
     {
+        var normalizedAnchor = OverlayConfig.NormalizeAnchorPreset(anchorPreset);
+
         MenuStatusItem.Header = statusSummary;
-        MenuToggleVisibleItem.Header = isHiddenByUser ? "显示微胶囊" : "隐藏微胶囊";
+        MenuToggleVisibleItem.Header = isHiddenByUser ? "显示微胶囊 (Alt+Shift+Q)" : "隐藏微胶囊 (Alt+Shift+Q)";
         MenuThemeSystem.IsChecked = themePreference == ThemePreference.System;
         MenuThemeLight.IsChecked = themePreference == ThemePreference.Light;
         MenuThemeDark.IsChecked = themePreference == ThemePreference.Dark;
+        MenuAnchorBottomLeft.IsChecked = normalizedAnchor == OverlayConfig.AnchorBottomLeft;
+        MenuAnchorTopLeft.IsChecked = normalizedAnchor == OverlayConfig.AnchorTopLeft;
+        MenuAnchorTopRight.IsChecked = normalizedAnchor == OverlayConfig.AnchorTopRight;
+        MenuPacingTickItem.IsChecked = showPacingTick;
+        MenuNotifyResetItem.IsChecked = notifyOnQuotaReset;
         MenuStartupItem.IsChecked = isStartupEnabled;
+
+        if (availableUpdate is not null)
+        {
+            MenuUpdateItem.Header = $"发现新版本 {availableUpdate.DisplayVersionTag}";
+            MenuUpdateSeparator.Visibility = Visibility.Visible;
+            MenuUpdateItem.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            MenuUpdateSeparator.Visibility = Visibility.Collapsed;
+            MenuUpdateItem.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    public void ApplyAnchorPresetAndSync(string preset)
+    {
+        _config.ApplyAnchorPreset(preset);
+        _config.Save();
+        _needsTopmostAssertion = true;
+        SyncOverlayVisibilityAndPosition();
     }
 
     public void ResetToDefaultPosition()
@@ -356,6 +444,11 @@ public partial class OverlayWindow : Window
         _config.Save();
         _needsTopmostAssertion = true;
         SyncOverlayVisibilityAndPosition();
+    }
+
+    public void RefreshPacingTicks()
+    {
+        UpdatePacingTicks();
     }
 
     private void UpdateQuotaVisuals()
@@ -395,6 +488,7 @@ public partial class OverlayWindow : Window
                 Fill7d.Background = _palette.MutedForeground;
             }
 
+            UpdatePacingTicks();
             return;
         }
 
@@ -432,6 +526,53 @@ public partial class OverlayWindow : Window
             Col7dEmpty.Width = new GridLength(100, GridUnitType.Star);
             Fill7d.Background = _palette.FillHealthy;
         }
+
+        UpdatePacingTicks();
+    }
+
+    private void UpdatePacingTicks()
+    {
+        UpdateSinglePacingTick(
+            pool: _snapshot.FiveHourly,
+            totalWindowSeconds: FiveHourWindowSeconds,
+            host: PacingTick5hHost,
+            leftCol: Col5hTickLeft,
+            rightCol: Col5hTickRight);
+
+        UpdateSinglePacingTick(
+            pool: _snapshot.Weekly,
+            totalWindowSeconds: WeeklyWindowSeconds,
+            host: PacingTick7dHost,
+            leftCol: Col7dTickLeft,
+            rightCol: Col7dTickRight);
+    }
+
+    private void UpdateSinglePacingTick(
+        QuotaPoolSnapshot? pool,
+        double totalWindowSeconds,
+        FrameworkElement host,
+        System.Windows.Controls.ColumnDefinition leftCol,
+        System.Windows.Controls.ColumnDefinition rightCol)
+    {
+        if (!_config.ShowPacingTick ||
+            _snapshot.Status == QuotaStateStatus.LoginRequired ||
+            pool?.WindowRefreshesAtLocal is not DateTimeOffset resetLocal)
+        {
+            host.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var remainingSeconds = (resetLocal.ToUniversalTime() - DateTimeOffset.UtcNow).TotalSeconds;
+        var expectedRemaining = Math.Clamp(remainingSeconds / totalWindowSeconds, 0.0, 1.0);
+        if (expectedRemaining <= 0.03 || expectedRemaining >= 0.97)
+        {
+            host.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        leftCol.Width = new GridLength(expectedRemaining, GridUnitType.Star);
+        rightCol.Width = new GridLength(1.0 - expectedRemaining, GridUnitType.Star);
+        host.Visibility = Visibility.Visible;
     }
 
     private void InstallWinEventHooks()
@@ -764,8 +905,23 @@ public partial class OverlayWindow : Window
         var clampedX = Math.Clamp(_config.OffsetXFromLeftDip, 0.0, maxOffsetXDip);
         var clampedY = Math.Clamp(_config.OffsetYFromBottomDip, 0.0, maxOffsetYDip);
 
-        var x = targetBounds.Left + (int)Math.Round(clampedX * scale);
-        var y = targetBounds.Bottom - (int)Math.Round(clampedY * scale) - overlayHeightPx;
+        int x;
+        int y;
+        switch (_config.NormalizedAnchorPreset)
+        {
+            case OverlayConfig.AnchorTopLeft:
+                x = targetBounds.Left + (int)Math.Round(clampedX * scale);
+                y = targetBounds.Top + (int)Math.Round(clampedY * scale);
+                break;
+            case OverlayConfig.AnchorTopRight:
+                x = targetBounds.Right - (int)Math.Round(clampedX * scale) - overlayWidthPx;
+                y = targetBounds.Top + (int)Math.Round(clampedY * scale);
+                break;
+            default:
+                x = targetBounds.Left + (int)Math.Round(clampedX * scale);
+                y = targetBounds.Bottom - (int)Math.Round(clampedY * scale) - overlayHeightPx;
+                break;
+        }
 
         x = Math.Clamp(x, targetBounds.Left, Math.Max(targetBounds.Left, targetBounds.Right - overlayWidthPx));
         y = Math.Clamp(y, targetBounds.Top, Math.Max(targetBounds.Top, targetBounds.Bottom - overlayHeightPx));
@@ -1129,7 +1285,7 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        if (!GeminiWindowLocator.IsTargetDisplayable(_targetHwnd, out _))
+        if (!GeminiWindowLocator.IsTargetDisplayable(_targetHwnd, out var targetBounds))
         {
             return;
         }
@@ -1144,9 +1300,12 @@ public partial class OverlayWindow : Window
 
         _isDragging = true;
         _dragStartCursorPx = cursorPx;
-        _dragStartOffsetXDip = _config.OffsetXFromLeftDip;
-        _dragStartOffsetYDip = _config.OffsetYFromBottomDip;
         _dragScale = GetTargetScale(_targetHwnd);
+        var (overlayWidthPx, overlayHeightPx) = GetOverlayPhysicalSize(_dragScale);
+        var maxOffsetXDip = Math.Max(0.0, (targetBounds.Width - overlayWidthPx) / _dragScale);
+        var maxOffsetYDip = Math.Max(0.0, (targetBounds.Height - overlayHeightPx) / _dragScale);
+        _dragStartOffsetXDip = Math.Clamp(_config.OffsetXFromLeftDip, 0.0, maxOffsetXDip);
+        _dragStartOffsetYDip = Math.Clamp(_config.OffsetYFromBottomDip, 0.0, maxOffsetYDip);
 
         PillRoot.CaptureMouse();
         e.Handled = true;
@@ -1176,11 +1335,26 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        var dxPx = currentCursorPx.X - _dragStartCursorPx.X;
-        var dyPx = currentCursorPx.Y - _dragStartCursorPx.Y;
+        var dxDip = (currentCursorPx.X - _dragStartCursorPx.X) / _dragScale;
+        var dyDip = (currentCursorPx.Y - _dragStartCursorPx.Y) / _dragScale;
 
-        var rawX = _dragStartOffsetXDip + (dxPx / _dragScale);
-        var rawY = _dragStartOffsetYDip - (dyPx / _dragScale);
+        double rawX;
+        double rawY;
+        switch (_config.NormalizedAnchorPreset)
+        {
+            case OverlayConfig.AnchorTopLeft:
+                rawX = _dragStartOffsetXDip + dxDip;
+                rawY = _dragStartOffsetYDip + dyDip;
+                break;
+            case OverlayConfig.AnchorTopRight:
+                rawX = _dragStartOffsetXDip - dxDip;
+                rawY = _dragStartOffsetYDip + dyDip;
+                break;
+            default:
+                rawX = _dragStartOffsetXDip + dxDip;
+                rawY = _dragStartOffsetYDip - dyDip;
+                break;
+        }
 
         var (overlayWidthPx, overlayHeightPx) = GetOverlayPhysicalSize(_dragScale);
         var maxOffsetXDip = Math.Max(0.0, (targetBounds.Width - overlayWidthPx) / _dragScale);
@@ -1616,11 +1790,23 @@ public partial class OverlayWindow : Window
 
     private void MenuThemeDark_Click(object sender, RoutedEventArgs e) => _onSelectTheme(ThemePreference.Dark);
 
+    private void MenuAnchorBottomLeft_Click(object sender, RoutedEventArgs e) => _onSelectAnchorPreset(OverlayConfig.AnchorBottomLeft);
+
+    private void MenuAnchorTopLeft_Click(object sender, RoutedEventArgs e) => _onSelectAnchorPreset(OverlayConfig.AnchorTopLeft);
+
+    private void MenuAnchorTopRight_Click(object sender, RoutedEventArgs e) => _onSelectAnchorPreset(OverlayConfig.AnchorTopRight);
+
+    private void MenuPacingTick_Click(object sender, RoutedEventArgs e) => _onTogglePacingTick(MenuPacingTickItem.IsChecked);
+
+    private void MenuNotifyReset_Click(object sender, RoutedEventArgs e) => _onToggleNotifyReset(MenuNotifyResetItem.IsChecked);
+
     private void MenuLogin_Click(object sender, RoutedEventArgs e) => _onOpenLogin();
 
     private void MenuResetPosition_Click(object sender, RoutedEventArgs e) => ResetToDefaultPosition();
 
     private void MenuStartup_Click(object sender, RoutedEventArgs e) => _onToggleStartup(MenuStartupItem.IsChecked);
+
+    private void MenuUpdate_Click(object sender, RoutedEventArgs e) => _onOpenUpdateRelease();
 
     private void MenuExit_Click(object sender, RoutedEventArgs e) => _onExitRequested();
 }

@@ -6,6 +6,8 @@ namespace GeminiQuotaOverlay;
 
 internal sealed class TrayHost : IDisposable
 {
+    private const int MaxNotifyIconTextLength = 63;
+
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly Forms.ContextMenuStrip _menu;
     private readonly Forms.ToolStripMenuItem _statusItem;
@@ -13,7 +15,13 @@ internal sealed class TrayHost : IDisposable
     private readonly Forms.ToolStripMenuItem _themeSystemItem;
     private readonly Forms.ToolStripMenuItem _themeLightItem;
     private readonly Forms.ToolStripMenuItem _themeDarkItem;
+    private readonly Forms.ToolStripMenuItem _anchorBottomLeftItem;
+    private readonly Forms.ToolStripMenuItem _anchorTopLeftItem;
+    private readonly Forms.ToolStripMenuItem _anchorTopRightItem;
+    private readonly Forms.ToolStripMenuItem _notifyResetItem;
     private readonly Forms.ToolStripMenuItem _startupItem;
+    private readonly Forms.ToolStripSeparator _updateSeparator;
+    private readonly Forms.ToolStripMenuItem _updateItem;
     private readonly Drawing.Icon _trayIcon;
     private readonly IntPtr _iconHandle;
     private bool _disposed;
@@ -24,9 +32,12 @@ internal sealed class TrayHost : IDisposable
         Action onManualRefresh,
         Action onTogglePillVisibility,
         Action<ThemePreference> onSelectTheme,
+        Action<string> onSelectAnchorPreset,
+        Action<bool> onToggleNotifyReset,
         Action onOpenLogin,
         Action onResetPosition,
         Action<bool> onToggleStartup,
+        Action onOpenUpdateRelease,
         Action onExit)
     {
         (_trayIcon, _iconHandle) = CreateMinimalIcon();
@@ -42,7 +53,7 @@ internal sealed class TrayHost : IDisposable
         var refreshItem = new Forms.ToolStripMenuItem("立即刷新额度");
         refreshItem.Click += (_, _) => onManualRefresh();
 
-        _toggleVisibleItem = new Forms.ToolStripMenuItem("隐藏微胶囊");
+        _toggleVisibleItem = new Forms.ToolStripMenuItem("隐藏微胶囊 (Alt+Shift+Q)");
         _toggleVisibleItem.Click += (_, _) => onTogglePillVisibility();
 
         var themeRoot = new Forms.ToolStripMenuItem("外观主题");
@@ -55,6 +66,23 @@ internal sealed class TrayHost : IDisposable
         themeRoot.DropDownItems.Add(_themeSystemItem);
         themeRoot.DropDownItems.Add(_themeLightItem);
         themeRoot.DropDownItems.Add(_themeDarkItem);
+
+        var anchorRoot = new Forms.ToolStripMenuItem("停靠位置");
+        _anchorBottomLeftItem = new Forms.ToolStripMenuItem("左下（默认）");
+        _anchorTopLeftItem = new Forms.ToolStripMenuItem("左上");
+        _anchorTopRightItem = new Forms.ToolStripMenuItem("右上");
+        _anchorBottomLeftItem.Click += (_, _) => onSelectAnchorPreset(OverlayConfig.AnchorBottomLeft);
+        _anchorTopLeftItem.Click += (_, _) => onSelectAnchorPreset(OverlayConfig.AnchorTopLeft);
+        _anchorTopRightItem.Click += (_, _) => onSelectAnchorPreset(OverlayConfig.AnchorTopRight);
+        anchorRoot.DropDownItems.Add(_anchorBottomLeftItem);
+        anchorRoot.DropDownItems.Add(_anchorTopLeftItem);
+        anchorRoot.DropDownItems.Add(_anchorTopRightItem);
+
+        _notifyResetItem = new Forms.ToolStripMenuItem("额度重置时通知")
+        {
+            CheckOnClick = false
+        };
+        _notifyResetItem.Click += (_, _) => onToggleNotifyReset(!_notifyResetItem.Checked);
 
         var loginItem = new Forms.ToolStripMenuItem("登录 / 重新登录 Google");
         loginItem.Click += (_, _) => onOpenLogin();
@@ -75,22 +103,36 @@ internal sealed class TrayHost : IDisposable
         var exitItem = new Forms.ToolStripMenuItem("退出");
         exitItem.Click += (_, _) => onExit();
 
+        _updateSeparator = new Forms.ToolStripSeparator
+        {
+            Visible = false
+        };
+        _updateItem = new Forms.ToolStripMenuItem("发现新版本")
+        {
+            Visible = false
+        };
+        _updateItem.Click += (_, _) => onOpenUpdateRelease();
+
         _menu.Items.Add(_statusItem);
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(refreshItem);
         _menu.Items.Add(_toggleVisibleItem);
         _menu.Items.Add(themeRoot);
+        _menu.Items.Add(anchorRoot);
+        _menu.Items.Add(_notifyResetItem);
         _menu.Items.Add(loginItem);
         _menu.Items.Add(resetPosItem);
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(_startupItem);
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add(exitItem);
+        _menu.Items.Add(_updateSeparator);
+        _menu.Items.Add(_updateItem);
 
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = _trayIcon,
-            Text = "GeminiQuotaOverlay - Gemini 额度悬浮",
+            Text = TruncateTooltip("Gemini 额度 | 等待 Gemini 启动"),
             ContextMenuStrip = _menu,
             Visible = true
         };
@@ -107,19 +149,98 @@ internal sealed class TrayHost : IDisposable
         string statusSummary,
         bool isHiddenByUser,
         ThemePreference themePreference,
-        bool isStartupEnabled)
+        string anchorPreset,
+        bool notifyOnQuotaReset,
+        bool isStartupEnabled,
+        AvailableUpdateInfo? availableUpdate)
     {
         if (_disposed)
         {
             return;
         }
 
+        var normalizedAnchor = OverlayConfig.NormalizeAnchorPreset(anchorPreset);
+
         _statusItem.Text = statusSummary;
-        _toggleVisibleItem.Text = isHiddenByUser ? "显示微胶囊" : "隐藏微胶囊";
+        _toggleVisibleItem.Text = isHiddenByUser ? "显示微胶囊 (Alt+Shift+Q)" : "隐藏微胶囊 (Alt+Shift+Q)";
         _themeSystemItem.Checked = themePreference == ThemePreference.System;
         _themeLightItem.Checked = themePreference == ThemePreference.Light;
         _themeDarkItem.Checked = themePreference == ThemePreference.Dark;
+        _anchorBottomLeftItem.Checked = normalizedAnchor == OverlayConfig.AnchorBottomLeft;
+        _anchorTopLeftItem.Checked = normalizedAnchor == OverlayConfig.AnchorTopLeft;
+        _anchorTopRightItem.Checked = normalizedAnchor == OverlayConfig.AnchorTopRight;
+        _notifyResetItem.Checked = notifyOnQuotaReset;
         _startupItem.Checked = isStartupEnabled;
+
+        if (availableUpdate is not null)
+        {
+            _updateItem.Text = $"发现新版本 {availableUpdate.DisplayVersionTag}";
+            _updateSeparator.Visible = true;
+            _updateItem.Visible = true;
+        }
+        else
+        {
+            _updateSeparator.Visible = false;
+            _updateItem.Visible = false;
+        }
+    }
+
+    public void UpdateTooltip(string tooltipText)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            var safe = TruncateTooltip(tooltipText);
+            if (!string.Equals(_notifyIcon.Text, safe, StringComparison.Ordinal))
+            {
+                _notifyIcon.Text = safe;
+            }
+        }
+        catch
+        {
+            // 忽略托盘 Tooltip 更新异常，避免影响主流程
+        }
+    }
+
+    public void ShowBalloonTip(
+        string title,
+        string text,
+        int timeoutMs = 4000,
+        Forms.ToolTipIcon icon = Forms.ToolTipIcon.Info)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            _notifyIcon.ShowBalloonTip(timeoutMs, title, text, icon);
+        }
+        catch
+        {
+            // 忽略通知气泡异常
+        }
+    }
+
+    internal static string TruncateTooltip(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return "Gemini 额度";
+        }
+
+        var trimmed = text.Trim();
+        if (trimmed.Length <= MaxNotifyIconTextLength)
+        {
+            return trimmed;
+        }
+
+        return trimmed[..(MaxNotifyIconTextLength - 1)] + "…";
     }
 
     private static (Drawing.Icon Icon, IntPtr Handle) CreateMinimalIcon()

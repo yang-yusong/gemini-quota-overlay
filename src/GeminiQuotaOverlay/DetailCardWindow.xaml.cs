@@ -22,6 +22,7 @@ public partial class DetailCardWindow : Window
 
     private readonly Func<(bool Started, string? Feedback)> _onManualRefresh;
     private readonly DispatcherTimer _countdownTimer;
+    private readonly DispatcherTimer _transientMessageTimer;
 
     private IntPtr _hwnd;
     private bool _isCardVisible;
@@ -64,13 +65,29 @@ public partial class DetailCardWindow : Window
 
         _countdownTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromSeconds(1)
+            Interval = TimeSpan.FromSeconds(30)
         };
         _countdownTimer.Tick += (_, _) => RefreshDynamicTexts();
 
+        _transientMessageTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(2500)
+        };
+        _transientMessageTimer.Tick += (_, _) =>
+        {
+            _transientMessageTimer.Stop();
+            _transientMessage = null;
+            _transientMessageUntilUtc = null;
+            RefreshDynamicTexts();
+        };
+
         SourceInitialized += DetailCardWindow_SourceInitialized;
         Loaded += DetailCardWindow_Loaded;
-        Closed += (_, _) => _countdownTimer.Stop();
+        Closed += (_, _) =>
+        {
+            _countdownTimer.Stop();
+            _transientMessageTimer.Stop();
+        };
     }
 
     private void DetailCardWindow_SourceInitialized(object? sender, EventArgs e)
@@ -733,6 +750,7 @@ public partial class DetailCardWindow : Window
         }
 
         _countdownTimer.Stop();
+        _transientMessageTimer.Stop();
         NativeMethods.ShowWindow(_hwnd, NativeMethods.SW_HIDE);
         _isCardVisible = false;
         _isRefreshButtonHovered = false;
@@ -745,6 +763,7 @@ public partial class DetailCardWindow : Window
     {
         _isFadingOut = false;
         _countdownTimer.Stop();
+        _transientMessageTimer.Stop();
 
         CardRoot.BeginAnimation(OpacityProperty, null);
         CardTranslate.BeginAnimation(TranslateTransform.YProperty, null);
@@ -871,6 +890,8 @@ public partial class DetailCardWindow : Window
         {
             _transientMessage = feedback;
             _transientMessageUntilUtc = DateTimeOffset.UtcNow.AddSeconds(2.5);
+            _transientMessageTimer.Stop();
+            _transientMessageTimer.Start();
             RefreshDynamicTexts();
         }
     }
@@ -916,10 +937,10 @@ public partial class DetailCardWindow : Window
 
         if (diff.TotalMinutes >= 1.0)
         {
-            return $"{(int)diff.TotalMinutes}m {diff.Seconds}s 后重置";
+            return $"{(int)diff.TotalMinutes}m 后重置";
         }
 
-        return $"{Math.Max(1, (int)diff.TotalSeconds)}s 后重置";
+        return "<1m 后重置";
     }
 
     private static string FormatLastUpdated(DateTimeOffset? lastSuccessLocal, DateTimeOffset nowLocal)

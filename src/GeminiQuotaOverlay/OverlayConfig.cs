@@ -13,13 +13,23 @@ public enum ThemePreference
 
 public sealed class OverlayConfig
 {
+    public const string AnchorBottomLeft = "BottomLeft";
+    public const string AnchorTopLeft = "TopLeft";
+    public const string AnchorTopRight = "TopRight";
+
     public const double DefaultOffsetXFromLeftDip = 96.0;
     public const double DefaultOffsetYFromBottomDip = 12.0;
+    public const double DefaultTopLeftOffsetXDip = 92.0;
+    public const double DefaultTopLeftOffsetYDip = 10.0;
+    public const double DefaultTopRightOffsetXDip = 152.0;
+    public const double DefaultTopRightOffsetYDip = 8.0;
     public const string DefaultUsageUrl = "https://gemini.google.com/usage";
 
     public static string SharedDataRoot { get; } = ResolveSharedDataRoot();
     public static string WebView2UserDataFolder { get; } = Path.Combine(SharedDataRoot, "webview2");
     public static string ConfigFilePath { get; } = Path.Combine(SharedDataRoot, "overlay-config.json");
+    public static string QuotaSnapshotFilePath { get; } = Path.Combine(SharedDataRoot, "quota-snapshot.json");
+    public static string HttpSessionFilePath { get; } = Path.Combine(SharedDataRoot, "http-session.bin");
 
     private static string ResolveSharedDataRoot()
     {
@@ -113,8 +123,20 @@ public sealed class OverlayConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? UsageUrl { get; set; }
 
+    [JsonPropertyName("showPacingTick")]
+    public bool ShowPacingTick { get; set; } = false;
+
+    [JsonPropertyName("anchorPreset")]
+    public string AnchorPreset { get; set; } = AnchorBottomLeft;
+
+    [JsonPropertyName("notifyOnQuotaReset")]
+    public bool NotifyOnQuotaReset { get; set; } = false;
+
     [JsonIgnore]
     public string EffectiveUsageUrl => HiddenQuotaEngine.NormalizeUsageUrl(UsageUrl);
+
+    [JsonIgnore]
+    public string NormalizedAnchorPreset => NormalizeAnchorPreset(AnchorPreset);
 
     [JsonIgnore]
     public ThemePreference ThemePreference
@@ -137,8 +159,34 @@ public sealed class OverlayConfig
     {
         OffsetXFromLeftDip = DefaultOffsetXFromLeftDip,
         OffsetYFromBottomDip = DefaultOffsetYFromBottomDip,
-        Theme = "system"
+        Theme = "system",
+        ShowPacingTick = false,
+        AnchorPreset = AnchorBottomLeft,
+        NotifyOnQuotaReset = false
     };
+
+    public static string NormalizeAnchorPreset(string? preset)
+    {
+        if (string.Equals(preset, AnchorTopLeft, StringComparison.OrdinalIgnoreCase))
+        {
+            return AnchorTopLeft;
+        }
+
+        if (string.Equals(preset, AnchorTopRight, StringComparison.OrdinalIgnoreCase))
+        {
+            return AnchorTopRight;
+        }
+
+        return AnchorBottomLeft;
+    }
+
+    public static (double DefaultX, double DefaultY) GetDefaultOffsetsForPreset(string? preset) =>
+        NormalizeAnchorPreset(preset) switch
+        {
+            AnchorTopLeft => (DefaultTopLeftOffsetXDip, DefaultTopLeftOffsetYDip),
+            AnchorTopRight => (DefaultTopRightOffsetXDip, DefaultTopRightOffsetYDip),
+            _ => (DefaultOffsetXFromLeftDip, DefaultOffsetYFromBottomDip)
+        };
 
     public static OverlayConfig Load()
     {
@@ -156,19 +204,22 @@ public sealed class OverlayConfig
                 return CreateDefault();
             }
 
+            cfg.AnchorPreset = NormalizeAnchorPreset(cfg.AnchorPreset);
+            var (defaultX, defaultY) = GetDefaultOffsetsForPreset(cfg.AnchorPreset);
+
             if (double.IsNaN(cfg.OffsetXFromLeftDip) || double.IsInfinity(cfg.OffsetXFromLeftDip) ||
                 cfg.OffsetXFromLeftDip < 0)
             {
-                cfg.OffsetXFromLeftDip = DefaultOffsetXFromLeftDip;
+                cfg.OffsetXFromLeftDip = defaultX;
             }
 
             if (double.IsNaN(cfg.OffsetYFromBottomDip) || double.IsInfinity(cfg.OffsetYFromBottomDip) ||
                 cfg.OffsetYFromBottomDip < 0)
             {
-                cfg.OffsetYFromBottomDip = DefaultOffsetYFromBottomDip;
+                cfg.OffsetYFromBottomDip = defaultY;
             }
 
-            // 规范化主题值，兼容第 3 步旧版 overlay-config.json（无 theme / usageUrl 字段时保持默认）
+            // 规范化主题值，向下兼容旧版 overlay-config.json（缺省新字段自动保持默认值）
             cfg.ThemePreference = cfg.ThemePreference;
             cfg.UsageUrl = HiddenQuotaEngine.IsUsagePagePath(cfg.UsageUrl)
                 ? HiddenQuotaEngine.NormalizeUsageUrl(cfg.UsageUrl)
@@ -202,7 +253,10 @@ public sealed class OverlayConfig
                 Theme = Theme,
                 UsageUrl = string.Equals(normalizedUsageUrl, DefaultUsageUrl, StringComparison.OrdinalIgnoreCase)
                     ? null
-                    : normalizedUsageUrl
+                    : normalizedUsageUrl,
+                ShowPacingTick = ShowPacingTick,
+                AnchorPreset = NormalizeAnchorPreset(AnchorPreset),
+                NotifyOnQuotaReset = NotifyOnQuotaReset
             };
 
             var json = JsonSerializer.Serialize(payload, JsonOptions);
@@ -233,8 +287,18 @@ public sealed class OverlayConfig
         }
     }
 
+    public void ApplyAnchorPreset(string preset)
+    {
+        var normalized = NormalizeAnchorPreset(preset);
+        var (defaultX, defaultY) = GetDefaultOffsetsForPreset(normalized);
+        AnchorPreset = normalized;
+        OffsetXFromLeftDip = defaultX;
+        OffsetYFromBottomDip = defaultY;
+    }
+
     public void ResetPositionToDefault()
     {
+        AnchorPreset = AnchorBottomLeft;
         OffsetXFromLeftDip = DefaultOffsetXFromLeftDip;
         OffsetYFromBottomDip = DefaultOffsetYFromBottomDip;
     }

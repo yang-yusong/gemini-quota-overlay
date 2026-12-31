@@ -19,6 +19,12 @@ internal static class NativeMethods
     public const int WM_MOUSEACTIVATE = 0x0021;
     public const int MA_NOACTIVATE = 3;
 
+    public const int WM_HOTKEY = 0x0312;
+    public const uint MOD_ALT = 0x0001;
+    public const uint MOD_SHIFT = 0x0004;
+    public const uint MOD_NOREPEAT = 0x4000;
+    public const uint VK_Q = 0x51;
+
     public const int WH_MOUSE_LL = 14;
     public const int WM_LBUTTONDOWN = 0x0201;
     public const int WM_RBUTTONDOWN = 0x0204;
@@ -59,6 +65,15 @@ internal static class NativeMethods
     public const int CHILDID_SELF = 0;
 
     public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+
+    public const uint CRYPTPROTECT_UI_FORBIDDEN = 0x00000001;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DATA_BLOB
+    {
+        public uint cbData;
+        public IntPtr pbData;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -238,6 +253,14 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DestroyIcon(IntPtr hIcon);
 
     [DllImport("dwmapi.dll")]
@@ -271,6 +294,190 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string? szDataDescr,
+        ref DATA_BLOB pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptUnprotectData(
+        ref DATA_BLOB pDataIn,
+        IntPtr ppszDataDescr,
+        ref DATA_BLOB pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    public static byte[]? ProtectCurrentUserBytes(byte[] plainBytes, byte[] entropy)
+    {
+        if (plainBytes is null || plainBytes.Length == 0)
+        {
+            return null;
+        }
+
+        var inBlob = default(DATA_BLOB);
+        var entropyBlob = default(DATA_BLOB);
+        var outBlob = default(DATA_BLOB);
+
+        try
+        {
+            inBlob.cbData = (uint)plainBytes.Length;
+            inBlob.pbData = Marshal.AllocHGlobal(plainBytes.Length);
+            Marshal.Copy(plainBytes, 0, inBlob.pbData, plainBytes.Length);
+
+            if (entropy is { Length: > 0 })
+            {
+                entropyBlob.cbData = (uint)entropy.Length;
+                entropyBlob.pbData = Marshal.AllocHGlobal(entropy.Length);
+                Marshal.Copy(entropy, 0, entropyBlob.pbData, entropy.Length);
+            }
+
+            if (!CryptProtectData(
+                    ref inBlob,
+                    szDataDescr: null,
+                    ref entropyBlob,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    out outBlob))
+            {
+                return null;
+            }
+
+            if (outBlob.pbData == IntPtr.Zero || outBlob.cbData == 0 || outBlob.cbData > int.MaxValue)
+            {
+                return null;
+            }
+
+            var result = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, result, 0, result.Length);
+            return result;
+        }
+        finally
+        {
+            ZeroAndFreeHGlobal(ref inBlob);
+            ZeroAndFreeHGlobal(ref entropyBlob);
+            FreeLocalBlob(ref outBlob, zeroMemory: false);
+        }
+    }
+
+    public static byte[]? UnprotectCurrentUserBytes(byte[] protectedBytes, byte[] entropy)
+    {
+        if (protectedBytes is null || protectedBytes.Length == 0)
+        {
+            return null;
+        }
+
+        var inBlob = default(DATA_BLOB);
+        var entropyBlob = default(DATA_BLOB);
+        var outBlob = default(DATA_BLOB);
+
+        try
+        {
+            inBlob.cbData = (uint)protectedBytes.Length;
+            inBlob.pbData = Marshal.AllocHGlobal(protectedBytes.Length);
+            Marshal.Copy(protectedBytes, 0, inBlob.pbData, protectedBytes.Length);
+
+            if (entropy is { Length: > 0 })
+            {
+                entropyBlob.cbData = (uint)entropy.Length;
+                entropyBlob.pbData = Marshal.AllocHGlobal(entropy.Length);
+                Marshal.Copy(entropy, 0, entropyBlob.pbData, entropy.Length);
+            }
+
+            if (!CryptUnprotectData(
+                    ref inBlob,
+                    IntPtr.Zero,
+                    ref entropyBlob,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    out outBlob))
+            {
+                return null;
+            }
+
+            if (outBlob.pbData == IntPtr.Zero || outBlob.cbData == 0 || outBlob.cbData > int.MaxValue)
+            {
+                return null;
+            }
+
+            var result = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, result, 0, result.Length);
+            return result;
+        }
+        finally
+        {
+            FreeHGlobal(ref inBlob);
+            ZeroAndFreeHGlobal(ref entropyBlob);
+            FreeLocalBlob(ref outBlob, zeroMemory: true);
+        }
+    }
+
+    private static void ZeroAndFreeHGlobal(ref DATA_BLOB blob)
+    {
+        if (blob.pbData != IntPtr.Zero)
+        {
+            ZeroUnmanagedBuffer(blob.pbData, (int)Math.Min(blob.cbData, int.MaxValue));
+            Marshal.FreeHGlobal(blob.pbData);
+            blob.pbData = IntPtr.Zero;
+            blob.cbData = 0;
+        }
+    }
+
+    private static void FreeHGlobal(ref DATA_BLOB blob)
+    {
+        if (blob.pbData != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(blob.pbData);
+            blob.pbData = IntPtr.Zero;
+            blob.cbData = 0;
+        }
+    }
+
+    private static void FreeLocalBlob(ref DATA_BLOB blob, bool zeroMemory)
+    {
+        if (blob.pbData != IntPtr.Zero)
+        {
+            if (zeroMemory)
+            {
+                ZeroUnmanagedBuffer(blob.pbData, (int)Math.Min(blob.cbData, int.MaxValue));
+            }
+
+            LocalFree(blob.pbData);
+            blob.pbData = IntPtr.Zero;
+            blob.cbData = 0;
+        }
+    }
+
+    private static void ZeroUnmanagedBuffer(IntPtr ptr, int length)
+    {
+        if (ptr == IntPtr.Zero || length <= 0)
+        {
+            return;
+        }
+
+        var zeros = new byte[Math.Min(length, 4096)];
+        var offset = 0;
+        while (offset < length)
+        {
+            var chunk = Math.Min(zeros.Length, length - offset);
+            Marshal.Copy(zeros, 0, IntPtr.Add(ptr, offset), chunk);
+            offset += chunk;
+        }
+    }
 
     public static bool TryGetVisibleFrameBounds(IntPtr hwnd, out RECT rect)
     {

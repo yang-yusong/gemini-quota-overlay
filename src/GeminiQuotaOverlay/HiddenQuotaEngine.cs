@@ -1,6 +1,8 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -33,9 +35,21 @@ internal sealed class HiddenQuotaEngine : IDisposable
     private static readonly TimeSpan ResetCatchUpDelay = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan BrowserProcessExitWaitTimeout = TimeSpan.FromMilliseconds(800);
+    private static readonly TimeSpan WebViewPostSyncReleaseDelay = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan HttpFastPathCooldownDuration = TimeSpan.FromMinutes(30);
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly JsonSerializerOptions SnapshotExportJsonOptions = new()
+    {
+        WriteIndented = true
+    };
+    private static readonly object SnapshotFileWriteLock = new();
+    private static long _snapshotWriteSequence;
 
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _schedulerTimer;
+    private readonly DispatcherTimer _webViewReleaseTimer;
+    private readonly HttpQuotaSession _httpSession = new();
 
     private string _usageUrl;
 
@@ -76,11 +90,22 @@ internal sealed class HiddenQuotaEngine : IDisposable
     private bool _pendingResetRefresh;
     private readonly HashSet<DateTimeOffset> _triggeredResetPoints = new();
 
+    private DateTimeOffset? _httpCooldownUntilUtc;
+    private long _lastFallbackSessionVersion = -1;
+    private int _consecutiveFallbacksOnSameSession;
+    private int _consecutivePostSyncFallbacks;
+    private bool _awaitingFirstHttpSuccessAfterSync;
+
     public event Action<QuotaSnapshot>? SnapshotChanged;
 
     public QuotaSnapshot CurrentSnapshot => _snapshot;
 
     public bool IsFetching => _isFetching;
+
+    public string LastFetchMode { get; private set; } = "None";
+
+    private bool IsInHttpCooldown =>
+        _httpCooldownUntilUtc is DateTimeOffset until && DateTimeOffset.UtcNow < until;
 
     private bool HasAnyWebViewResource =>
         _controller is not null ||
@@ -119,7 +144,68 @@ internal sealed class HiddenQuotaEngine : IDisposable
         _schedulerTimer.Tick += (_, _) => OnSchedulerTick();
         _schedulerTimer.Start();
 
+        _webViewReleaseTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        {
+            Interval = WebViewPostSyncReleaseDelay
+        };
+        _webViewReleaseTimer.Tick += WebViewReleaseTimer_Tick;
+
         SystemEvents.PowerModeChanged += SystemEvents_PowerModeChanged;
+    }
+
+    private void WebViewReleaseTimer_Tick(object? sender, EventArgs e)
+    {
+        _webViewReleaseTimer.Stop();
+
+        if (_disposed ||
+            _isFetching ||
+            _isLoginWindowOpen ||
+            IsInHttpCooldown ||
+            !_httpSession.HasSession ||
+            !HasAnyWebViewResource)
+        {
+            return;
+        }
+
+        DestroyHiddenController(keepEnvironment: false);
+    }
+
+    private void ScheduleWebViewPostSyncReleaseIfEligible()
+    {
+        _webViewReleaseTimer.Stop();
+
+        if (_disposed ||
+            _isFetching ||
+            _isLoginWindowOpen ||
+            IsInHttpCooldown ||
+            !_httpSession.HasSession ||
+            !HasAnyWebViewResource)
+        {
+            return;
+        }
+
+        _webViewReleaseTimer.Start();
+    }
+
+    internal async Task<bool> SyncHttpSessionFromWebViewAsync(
+        CoreWebView2 webView,
+        string? usageUrl,
+        CancellationToken ct = default)
+    {
+        if (_disposed || webView is null)
+        {
+            return false;
+        }
+
+        var synced = await _httpSession.SyncFromWebViewAsync(webView, usageUrl ?? _usageUrl, ct);
+        if (synced && !_disposed)
+        {
+            _awaitingFirstHttpSuccessAfterSync = true;
+            _consecutiveFallbacksOnSameSession = 0;
+            _lastFallbackSessionVersion = -1;
+        }
+
+        return synced;
     }
 
     private void SystemEvents_PowerModeChanged(object sender, PowerModeChangedEventArgs e)
@@ -362,9 +448,10 @@ internal sealed class HiddenQuotaEngine : IDisposable
             return;
         }
 
-        if (!wasRunning && _isGeminiForeground)
+        if (!wasRunning)
         {
-            if (_snapshot.Status != QuotaStateStatus.LoginRequired)
+            if (_snapshot.Status != QuotaStateStatus.LoginRequired &&
+                (_isGeminiForeground || _lastAttemptUtc is null))
             {
                 _ = TriggerFetchAsync(isManual: false);
             }
@@ -450,6 +537,7 @@ internal sealed class HiddenQuotaEngine : IDisposable
         }
 
         _isLoginWindowOpen = true;
+        _webViewReleaseTimer.Stop();
         _controllerGeneration++;
         CancelInFlightFetch();
 
@@ -511,6 +599,11 @@ internal sealed class HiddenQuotaEngine : IDisposable
 
         _isLoginWindowOpen = false;
         _consecutiveFailures = 0;
+        _httpCooldownUntilUtc = null;
+        _consecutiveFallbacksOnSameSession = 0;
+        _consecutivePostSyncFallbacks = 0;
+        _lastFallbackSessionVersion = -1;
+        _awaitingFirstHttpSuccessAfterSync = _httpSession.HasSession;
 
         if (!string.IsNullOrWhiteSpace(detectedUsageUrl) && IsUsagePagePath(detectedUsageUrl))
         {
@@ -521,16 +614,17 @@ internal sealed class HiddenQuotaEngine : IDisposable
         if (_controllerSuspendedForLogin)
         {
             _controllerSuspendedForLogin = false;
-            DestroyHiddenController(keepEnvironment: _isGeminiRunning);
+            DestroyHiddenController(keepEnvironment: _isGeminiRunning && !_httpSession.HasSession);
         }
 
         // 优先直接采纳 LoginWindow 已提取出的首轮有效数据，避免关窗后立刻二次冷启动隐藏 WebView2
         if (extractedPools is { HasAny: true })
         {
             _lastAttemptUtc = DateTimeOffset.UtcNow;
+            LastFetchMode = "WebView2";
             ApplyExtractedPools(extractedPools, isFullDomExtraction: true);
 
-            if (!_isGeminiRunning)
+            if (!_isGeminiRunning || _httpSession.HasSession)
             {
                 DestroyHiddenController(keepEnvironment: false);
             }
@@ -686,9 +780,84 @@ internal sealed class HiddenQuotaEngine : IDisposable
         using var localCts = new CancellationTokenSource(FetchTimeout);
         _fetchCts = localCts;
         var ct = localCts.Token;
+        var enteredWebViewPath = false;
 
         try
         {
+            // 1. 快通道优先：存在有效加密会话且不在冷却期时，直接走纯 HttpClient（零 WebView2 子进程）
+            if (_httpSession.HasSession && !IsInHttpCooldown)
+            {
+                var attemptedSessionVersion = _httpSession.SessionVersion;
+                var httpResult = await _httpSession.TryFetchAsync(_usageUrl, ct);
+
+                if (ct.IsCancellationRequested ||
+                    _activeFetchId != fetchId ||
+                    _isLoginWindowOpen ||
+                    !_isGeminiRunning ||
+                    _disposed)
+                {
+                    return;
+                }
+
+                if (httpResult.Kind == HttpQuotaFetchKind.Success &&
+                    httpResult.ExtractedPools is { HasAny: true })
+                {
+                    _consecutiveFallbacksOnSameSession = 0;
+                    _consecutivePostSyncFallbacks = 0;
+                    _lastFallbackSessionVersion = -1;
+                    _awaitingFirstHttpSuccessAfterSync = false;
+                    _httpCooldownUntilUtc = null;
+
+                    if (!string.IsNullOrWhiteSpace(httpResult.ResolvedUsageUrl) &&
+                        IsUsagePagePath(httpResult.ResolvedUsageUrl))
+                    {
+                        _usageUrl = NormalizeUsageUrl(httpResult.ResolvedUsageUrl);
+                    }
+
+                    LastFetchMode = "HttpClient";
+                    ApplyExtractedPools(httpResult.ExtractedPools, isFullDomExtraction: true);
+                    return;
+                }
+
+                if (httpResult.Kind == HttpQuotaFetchKind.TransientNetworkError)
+                {
+                    HandleFetchFailure();
+                    return;
+                }
+
+                // NeedsWebViewFallback：记录连续回落计数并无缝回落至隐藏 WebView2，绝不直接判 LoginRequired
+                if (attemptedSessionVersion == _lastFallbackSessionVersion)
+                {
+                    _consecutiveFallbacksOnSameSession++;
+                }
+                else
+                {
+                    _lastFallbackSessionVersion = attemptedSessionVersion;
+                    _consecutiveFallbacksOnSameSession = 1;
+                }
+
+                if (_awaitingFirstHttpSuccessAfterSync)
+                {
+                    _consecutivePostSyncFallbacks++;
+                }
+                else
+                {
+                    _consecutivePostSyncFallbacks = 0;
+                }
+
+                if (_consecutivePostSyncFallbacks >= 2 || _consecutiveFallbacksOnSameSession >= 2)
+                {
+                    _httpCooldownUntilUtc = DateTimeOffset.UtcNow.Add(HttpFastPathCooldownDuration);
+                    _consecutivePostSyncFallbacks = 0;
+                    _consecutiveFallbacksOnSameSession = 0;
+                    _awaitingFirstHttpSuccessAfterSync = false;
+                }
+            }
+
+            // 2. 兜底/冷同步通道：使用隐藏 WebView2 完成抓取并同步 Cookie 与 UA
+            enteredWebViewPath = true;
+            _webViewReleaseTimer.Stop();
+
             await EnsureHiddenControllerAsync(ct);
             if (_webView is null ||
                 ct.IsCancellationRequested ||
@@ -793,11 +962,24 @@ internal sealed class HiddenQuotaEngine : IDisposable
 
             if (extracted.HasAny)
             {
+                LastFetchMode = "WebView2";
                 ApplyExtractedPools(extracted, isFullDomExtraction: true);
+
+                if (_webView is not null)
+                {
+                    var syncUrl = IsUsagePagePath(currentSource) ? currentSource : _usageUrl;
+                    await SyncHttpSessionFromWebViewAsync(_webView, syncUrl, ct);
+                }
             }
             else if (_lastPassiveSuccessFetchId == fetchId)
             {
-                // 被动 GraphQL 通道已在本轮拉取中成功更新额度，直接正常收尾，避免误覆盖为 CachedWithError
+                // 被动 GraphQL 通道已在本轮拉取中成功更新额度，同步会话后正常收尾
+                LastFetchMode = "WebView2";
+                if (_webView is not null)
+                {
+                    var syncUrl = IsUsagePagePath(currentSource) ? currentSource : _usageUrl;
+                    await SyncHttpSessionFromWebViewAsync(_webView, syncUrl, ct);
+                }
             }
             else if (!hasRelayPreload && !IsUsagePagePath(currentSource))
             {
@@ -848,8 +1030,8 @@ internal sealed class HiddenQuotaEngine : IDisposable
                     });
                 }
 
-                // 单次拉取结束后释放重型页面并休眠渲染进程，降低常驻内存开销
-                if (!_disposed && !_isLoginWindowOpen && _webView is not null && _controller is not null)
+                // 单次 WebView2 拉取结束后释放重型页面并休眠渲染进程，随后按策略安排 10s 自动销毁
+                if (enteredWebViewPath && !_disposed && !_isLoginWindowOpen && _webView is not null && _controller is not null)
                 {
                     _ = SuspendHiddenWebViewAfterFetchAsync(fetchId, _controllerGeneration);
                 }
@@ -948,6 +1130,7 @@ internal sealed class HiddenQuotaEngine : IDisposable
             _controller.Bounds = new Drawing.Rectangle(0, 0, 1280, 900);
 
             _webView = _controller.CoreWebView2;
+            TrySetLowMemoryUsageTargetLevel(_webView);
             _webView.Settings.IsStatusBarEnabled = false;
             _webView.Settings.AreDevToolsEnabled = false;
             _webView.NavigationStarting += WebView_NavigationStarting;
@@ -1039,11 +1222,23 @@ internal sealed class HiddenQuotaEngine : IDisposable
             }
 
             _controller.IsVisible = false;
+            TrySetLowMemoryUsageTargetLevel(_webView);
             await _webView.TrySuspendAsync();
         }
         catch
         {
             // TrySuspendAsync 仅作降耗优化，失败时安全忽略
+        }
+        finally
+        {
+            if (!_disposed &&
+                !_isLoginWindowOpen &&
+                !_isFetching &&
+                _activeFetchId == expectedFetchId &&
+                _controllerGeneration == expectedGeneration)
+            {
+                ScheduleWebViewPostSyncReleaseIfEligible();
+            }
         }
     }
 
@@ -1224,14 +1419,123 @@ internal sealed class HiddenQuotaEngine : IDisposable
             ? extracted.HasExtraUsageActive
             : (extracted.HasExtraUsageActive || _snapshot.HasExtraUsageActive);
 
-        PublishSnapshot(new QuotaSnapshot(
+        var nextSnapshot = new QuotaSnapshot(
             FiveHourly: nextFiveHourly,
             Weekly: nextWeekly,
             LastSuccessLocal: nowLocal,
             Status: QuotaStateStatus.Ready,
             StatusNote: null,
-            HasExtraUsageActive: nextExtraUsageActive));
+            HasExtraUsageActive: nextExtraUsageActive);
+
+        PublishSnapshot(nextSnapshot);
+        QueueExportAnonymizedSnapshot(nextSnapshot);
     }
+
+    private static void TrySetLowMemoryUsageTargetLevel(CoreWebView2? webView)
+    {
+        if (webView is null)
+        {
+            return;
+        }
+
+        try
+        {
+            webView.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+        }
+        catch
+        {
+            // 低内存策略仅作降耗优化，失败时安全忽略
+        }
+    }
+
+    private static void QueueExportAnonymizedSnapshot(QuotaSnapshot snapshot)
+    {
+        var seq = Interlocked.Increment(ref _snapshotWriteSequence);
+        _ = Task.Run(() => WriteAnonymizedSnapshotAtomic(snapshot, seq));
+    }
+
+    private static void WriteAnonymizedSnapshotAtomic(QuotaSnapshot snapshot, long seq)
+    {
+        lock (SnapshotFileWriteLock)
+        {
+            if (seq < Volatile.Read(ref _snapshotWriteSequence))
+            {
+                return;
+            }
+
+            try
+            {
+                var targetPath = OverlayConfig.QuotaSnapshotFilePath;
+                var dir = Path.GetDirectoryName(targetPath);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                var payload = new AnonymizedQuotaSnapshotFile(
+                    SchemaVersion: 1,
+                    UpdatedAt: snapshot.LastSuccessLocal ?? DateTimeOffset.Now,
+                    Status: snapshot.Status.ToString(),
+                    FiveHour: ToAnonymizedPool(snapshot.FiveHourly),
+                    Weekly: ToAnonymizedPool(snapshot.Weekly),
+                    HasExtraUsageActive: snapshot.HasExtraUsageActive);
+
+                var json = JsonSerializer.Serialize(payload, SnapshotExportJsonOptions);
+                var tmpPath = $"{targetPath}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.WriteAllText(tmpPath, json, Utf8NoBom);
+                    File.Move(tmpPath, targetPath, overwrite: true);
+                }
+                finally
+                {
+                    try
+                    {
+                        if (File.Exists(tmpPath))
+                        {
+                            File.Delete(tmpPath);
+                        }
+                    }
+                    catch
+                    {
+                        // 忽略临时文件清理异常
+                    }
+                }
+            }
+            catch
+            {
+                // 快照落盘失败静默容错，绝不影响主流程
+            }
+        }
+    }
+
+    private static AnonymizedPoolEntry? ToAnonymizedPool(QuotaPoolSnapshot? pool)
+    {
+        if (pool is null)
+        {
+            return null;
+        }
+
+        var remaining = Math.Round(Math.Clamp(pool.RemainingRatio * 100.0, 0.0, 100.0), 1, MidpointRounding.AwayFromZero);
+        var used = Math.Round(Math.Clamp(pool.PercentageUsed * 100.0, 0.0, 100.0), 1, MidpointRounding.AwayFromZero);
+        return new AnonymizedPoolEntry(
+            RemainingPercent: remaining,
+            UsedPercent: used,
+            ResetsAt: pool.WindowRefreshesAtLocal);
+    }
+
+    private sealed record AnonymizedQuotaSnapshotFile(
+        [property: JsonPropertyName("schemaVersion")] int SchemaVersion,
+        [property: JsonPropertyName("updatedAt")] DateTimeOffset UpdatedAt,
+        [property: JsonPropertyName("status")] string Status,
+        [property: JsonPropertyName("fiveHour")] AnonymizedPoolEntry? FiveHour,
+        [property: JsonPropertyName("weekly")] AnonymizedPoolEntry? Weekly,
+        [property: JsonPropertyName("hasExtraUsageActive")] bool HasExtraUsageActive);
+
+    private sealed record AnonymizedPoolEntry(
+        [property: JsonPropertyName("remainingPercent")] double RemainingPercent,
+        [property: JsonPropertyName("usedPercent")] double UsedPercent,
+        [property: JsonPropertyName("resetsAt")] DateTimeOffset? ResetsAt);
 
     private void HandleFetchFailure()
     {
@@ -1247,6 +1551,11 @@ internal sealed class HiddenQuotaEngine : IDisposable
     private void HandleLoginRequired()
     {
         _consecutiveFailures = 0;
+        _httpSession.ClearSession();
+        _httpCooldownUntilUtc = null;
+        _consecutiveFallbacksOnSameSession = 0;
+        _consecutivePostSyncFallbacks = 0;
+        _awaitingFirstHttpSuccessAfterSync = false;
 
         PublishSnapshot(_snapshot with
         {
@@ -1346,6 +1655,7 @@ internal sealed class HiddenQuotaEngine : IDisposable
 
     private void DestroyHiddenController(bool keepEnvironment = false)
     {
+        _webViewReleaseTimer.Stop();
         _controllerGeneration++;
         _controllerSuspendedForLogin = false;
 
@@ -1426,7 +1736,9 @@ internal sealed class HiddenQuotaEngine : IDisposable
         SystemEvents.PowerModeChanged -= SystemEvents_PowerModeChanged;
         CancelPowerResumeProbe();
         _schedulerTimer.Stop();
+        _webViewReleaseTimer.Stop();
         CancelInFlightFetch();
         DestroyHiddenController(keepEnvironment: false);
+        _httpSession.Dispose();
     }
 }
