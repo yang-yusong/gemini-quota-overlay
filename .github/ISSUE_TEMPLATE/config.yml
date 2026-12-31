@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Releases & Downloads
+    url: https://github.com/yang-yusong/gemini-quota-overlay/releases/latest
+    about: Download the latest portable Windows builds and verify SHA256 checksums.
+  - name: Security Policy
+    url: https://github.com/yang-yusong/gemini-quota-overlay/blob/main/SECURITY.md
+    about: Read local data isolation boundaries and how to report security concerns.

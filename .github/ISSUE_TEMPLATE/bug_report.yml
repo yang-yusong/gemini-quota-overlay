@@ -1,0 +1,60 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in GeminiQuotaOverlay
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: os_version
+    attributes:
+      label: Windows Version
+      description: Output of `winver` (e.g., Windows 11 24H2 Build 26100)
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: distribution
+    attributes:
+      label: Distribution Package
+      description: Which build are you running?
+      options:
+        - Standalone portable zip (win-x64-standalone)
+        - Framework-dependent zip (win-x64-framework-dependent)
+        - Built locally from source
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: GeminiQuotaOverlay Version / Commit
+      placeholder: v1.0.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Describe the exact steps to trigger the issue.
+      placeholder: |
+        1. Launch Gemini Desktop and GeminiQuotaOverlay
+        2. Hover over the pill / click refresh / switch displays...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Explain what you expected to happen and what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Observations / Event Viewer Details
+      description: Include any Windows Application Event Log error messages or visual symptoms. Do NOT paste cookies, tokens, or personal emails.
+    validations:
+      required: false
