@@ -1,12 +1,12 @@
 {
-    "version": "1.1.0",
+    "version": "1.1.1",
     "description": "Lightweight, zero-injection, zero-focus-stealing Windows quota overlay for the official Google Gemini desktop client (Gemini.exe).",
     "homepage": "https://github.com/yang-yusong/gemini-quota-overlay",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/yang-yusong/gemini-quota-overlay/releases/download/v1.1.0/GeminiQuotaOverlay-v1.1.0-win-x64-standalone.zip",
-            "hash": "d30a0eda6a2bb4c6db81724d9aecd5d6ea71f77b782653b4eef3d5d2169c223d"
+            "url": "https://github.com/yang-yusong/gemini-quota-overlay/releases/download/v1.1.1/GeminiQuotaOverlay-v1.1.1-win-x64-standalone.zip",
+            "hash": "be7eb8ba75876245ac9fc8c507c01c7bd808bfd798cb3dfe7762d8ed1cbccf10"
         }
     },
     "bin": "GeminiQuotaOverlay.exe",
