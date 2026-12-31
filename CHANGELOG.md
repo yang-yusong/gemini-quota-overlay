@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-31
+
+### Added
+- **4 Selectable Accent Presets**: Added a synchronized **Pill Accent** (`胶囊配色`) submenu in both the micro-pill context menu and system tray menu with 4 curated presets—**Gemini Native Blue** (`blue`, default), **Soft Slate Gray** (`slate`), **Mint Jade** (`mint`), and **Classic High Contrast** (`classic`)—applied live to both pill and detail card healthy progress bars and persisted in `overlay-config.json`.
+
+### Changed
+- **Seamless Sidebar-Blending Pill Backdrop**: Upgraded the idle micro-pill shell to a near-opaque seamless backdrop (`#FAFFFFFF` / `#12000000` in Light, `#F21E1F20` / `#14FFFFFF` in Dark, Alpha ≥ `0xEE` to preserve hit-testing) with a smooth `120 ms` transition to a soft mist surface (`#F0F4F9` / `#282A2C`) while hovered, expanded, dragged, or opening the menu. Low-quota warning colors (15%–35% amber, <15% coral red) and login-expired alerts always keep highest visual priority.
+
+### Docs
+- Replaced the legacy GIF preview in bilingual READMEs with a `9.0 s`, `192 DPI` (2× retina), 24-bit lossless APNG (`docs/assets/preview-demo.png`) locked at `width="384"`, and re-rendered the Light/Dark static previews (`720×600 px @ 192 DPI`) with the new seamless backdrop and Gemini Native Blue default accent.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added
@@ -58,7 +69,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `OverlayProbe`: Early window attachment and non-activating overlay pill prototype.
   - `QuotaProbe`: Early isolated WebView2 session and `gemini.google.com/usage` payload parsing prototype.
 
-[Unreleased]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v0.1.0-poc...v1.0.0

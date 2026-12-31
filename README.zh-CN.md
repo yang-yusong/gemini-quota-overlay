@@ -7,7 +7,7 @@
 GeminiQuotaOverlay 通过外部 Win32 窗口跟踪将精简的 5 小时 / 7 天微胶囊自然贴附在官方 Gemini 客户端上，悬停展示重置时间与实时倒计时；并通过 DPAPI 加密会话 + 纯 `HttpClient` 快通道实现 **0 个 `msedgewebview2.exe` 常驻子进程** 的极低内存轮询。
 
 <p align="center">
-  <img src="docs/assets/preview-demo.gif" alt="GeminiQuotaOverlay 悬停展开与刷新交互演示" width="520" />
+  <img src="docs/assets/preview-demo.png" alt="GeminiQuotaOverlay 悬停展开与刷新交互演示" width="384" />
 </p>
 
 | 浅色主题（Light） | 深色主题（Dark） |
@@ -71,9 +71,12 @@ gh attestation verify .\GeminiQuotaOverlay-<version>-win-x64-standalone.zip --re
 
 - **零 WebView2 常驻双引擎（`v1.1.0`）**：通过 WebView2 完成登录或冷同步后，将 Cookie 与原生 UA 经 Windows DPAPI 加密缓存至本机 `data/http-session.bin`；后续轮询直走纯 `HttpClient` 快通道，WebView2 用完 10 秒后自动销毁，关联 `msedgewebview2.exe` 进程归零（实测总内存直降约 72%）。
 - **零注入、零抢焦点与防弹窗劫持**：基于 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` 与 `WM_MOUSEACTIVATE -> MA_NOACTIVATE` 实现无感跟随，并采用 `WS_SYSMENU` + 标题双信号过滤第三方 OAuth 弹窗。
-- **极简微胶囊与零跳动详情浮卡**：
-  - `111×34 DIP` 胶囊实时展示 5h / 7d 剩余比例与分级配色（>35% 正常、15%–35% 偏低、<15% 告警），右键菜单可选开启 **1px 进度条时间参考线**（默认关闭）。
+- **无痕融底微胶囊与零跳动详情浮卡**：
+  - `111×34 DIP` 胶囊静默时采用**无痕融底外壳**自然融入浅/深色侧边栏，悬停时 `120 ms` 平滑浮现轻雾底与细边框；支持低额度分级预警（15%–35% 琥珀橙、<15% 珊瑚红），右键菜单可选开启 **1px 进度条时间参考线**（默认关闭）。
   - 悬停 150 ms 展开固定底边详情浮卡，支持每 30 秒本地走字倒计时、附加额度生效标记与 `26×26` 正圆按钮薄荷玉石绿抽屉刷新动效。
+- **4 套可调配色预设与双主题**：
+  - 微胶囊右键与托盘菜单双向实时同步提供 **Gemini 原生蓝**（默认）、**柔雾石板灰**、**薄荷玉石绿**、**经典高对比** 4 套健康态进度条配色（实时生效并持久化，低额度告警与登录失效色始终优先）。
+  - 支持跟随系统 / 浅色 / 深色主题，自动记录 `/u/N/usage` 账号槽位，仅用户手动勾选时读写开机自启项。
 - **3 组停靠预设 + 全局隐身快捷键 `Alt + Shift + Q`**：
   - 右键/托盘菜单一键切换 **左下（默认）**、**左上**、**右上** 停靠位，配合对应方向 `Alt + 左键` 拖动微调，贴顶时浮卡与菜单自动向下翻转防裁切。
   - 任意界面按下 `Alt + Shift + Q` 即可秒隐/恢复微胶囊。
@@ -81,7 +84,6 @@ gh attestation verify .\GeminiQuotaOverlay-<version>-win-x64-standalone.zip --re
   - 鼠标悬停托盘图标即时查看额度与 5h 倒计时（如 `Gemini 额度 | 5h 82%(2h15m) · 7d 64%`）。
   - 首次启动未登录且未附着时仅轻提示一次；可选开启「额度重置时通知」（默认关闭，`< 15%` 恢复至 `>= 99%` 时通知）。
   - 每 24 小时静默检查 GitHub Releases 新版，绝不弹窗打扰，仅在菜单底部悄悄展示薄荷玉石绿圆点提示。
-- **双主题、多账号与可选开机自启**：支持跟随系统 / 浅色 / 深色主题，自动记录 `/u/N/usage` 账号槽位，仅用户手动勾选时读写开机自启项。
 
 ---
 

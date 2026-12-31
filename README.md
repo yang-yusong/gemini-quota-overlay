@@ -7,7 +7,7 @@ A lightweight, zero-injection, zero-focus-stealing Windows quota overlay for the
 GeminiQuotaOverlay attaches a compact 5-hour / 7-day micro-pill directly onto the official Gemini window via external Win32 tracking, reveals detailed reset times and countdowns on hover, and polls usage through a DPAPI-backed `HttpClient` fast path with **0 resident WebView2 browser processes**.
 
 <p align="center">
-  <img src="docs/assets/preview-demo.gif" alt="GeminiQuotaOverlay live hover and refresh demo" width="520" />
+  <img src="docs/assets/preview-demo.png" alt="GeminiQuotaOverlay live hover and refresh demo" width="384" />
 </p>
 
 | Light Theme | Dark Theme |
@@ -71,9 +71,12 @@ gh attestation verify .\GeminiQuotaOverlay-<version>-win-x64-standalone.zip --re
 
 - **Zero-WebView2 Resident Polling (`v1.1.0`)**: After initial sign-in or cookie refresh via WebView2, session cookies and native User-Agent are encrypted locally via Windows DPAPI (`data/http-session.bin`). Subsequent refreshes run over direct `HttpClient` and automatically tear down `msedgewebview2.exe` 10 seconds after sync—dropping resident WebView2 processes to **0** (~72% total memory reduction in testing).
 - **Zero-Injection & Zero-Focus-Stealing**: Uses `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` + `WM_MOUSEACTIVATE -> MA_NOACTIVATE` and OAuth popup anti-hijack filtering (`WS_SYSMENU` + title dual signal).
-- **5h / 7d Micro-Pill & Hover Detail Card**:
-  - Compact 111×34 DIP pill with threshold-colored bars (>35% healthy, 15%–35% low, <15% critical) and an optional **1 px progress time reference line** (default off, toggleable in right-click menu).
+- **5h / 7d Seamless Micro-Pill & Hover Detail Card**:
+  - Compact 111×34 DIP pill with a **seamless sidebar-blending backdrop** (melts into Light/Dark sidebars when idle and smoothly transitions over 120 ms to a soft mist surface on hover), threshold alert colors (15%–35% amber, <15% coral red), and an optional **1 px progress time reference line** (default off, toggleable in right-click menu).
   - 150 ms hover reveals a fixed-bottom zero-jitter detail card with 30-second local live countdowns, extra-usage badge, and a 26×26 circular refresh button with mint-jade drawer animation.
+- **4 Selectable Accent Presets & Dual Themes**:
+  - Choose from **Gemini Native Blue** (default), **Soft Slate Gray**, **Mint Jade**, or **Classic High Contrast** for healthy progress bars—synchronized live across both pill and tray menus and persisted in `overlay-config.json` (low-quota warnings and login-expired alerts always retain priority).
+  - Supports Follow System / Light / Dark themes, automatic `/u/N/usage` Google account slot persistence, and opt-in startup (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
 - **3 Dock Presets + `Alt + Shift + Q` Stealth Hotkey**:
   - One-click dock presets (**Bottom-Left**, **Top-Left**, **Top-Right**) in the right-click and tray menus, plus direction-aware `Alt + Left-click` fine dragging and automatic card/menu flip near screen edges.
   - Press `Alt + Shift + Q` anywhere to instantly hide or restore the pill.
@@ -81,7 +84,6 @@ gh attestation verify .\GeminiQuotaOverlay-<version>-win-x64-standalone.zip --re
   - Hover the tray icon anytime for live quota & 5h countdown (`Gemini 额度 | 5h 82%(2h15m) · 7d 64%`).
   - One-time unobtrusive first-run hint only when unauthenticated and detached; optional **Quota Reset Notification** (default off) when a pool recovers from `< 15%` to `>= 99%`.
   - Silent 24-hour release check surfaces newer stable versions only as a subtle menu entry—never via popups.
-- **Themes, Multi-Account & Opt-In Startup**: Follow System / Light / Dark themes, automatic `/u/N/usage` Google account slot persistence, and opt-in startup (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
 
 ---
 
