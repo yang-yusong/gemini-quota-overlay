@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -27,6 +29,11 @@ jobs:
       - name: Package dual win-x64 release archives
         shell: pwsh
         run: pwsh -File scripts/package-release.ps1 -Version "${{ github.ref_name }}" -OutputDir dist
+
+      - name: Generate SLSA build provenance attestations
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: 'dist/GeminiQuotaOverlay-*.zip'
 
       - name: Generate release notes from CHANGELOG
         shell: pwsh
@@ -87,11 +94,12 @@ jobs:
           $notes.Add("| ``$frameworkZip`` | ~0.5 MB (~537 KB zip; ~1.5 MB extracted) | .NET 10 Desktop Runtime (x64) + Edge WebView2 | Users who already have .NET 10 Desktop Runtime installed |")
           $notes.Add('| `SHA256SUMS.txt` | <1 KB | - | SHA-256 checksums for verifying archive integrity |')
           $notes.Add('')
-          $notes.Add('## Verify Download Integrity')
+          $notes.Add('## Verify Download Integrity & Provenance')
           $notes.Add('')
           $notes.Add('```powershell')
           $notes.Add("Get-FileHash .\$standaloneZip -Algorithm SHA256")
           $notes.Add('Get-Content .\SHA256SUMS.txt')
+          $notes.Add("gh attestation verify .\$standaloneZip --repo $repo")
           $notes.Add('```')
 
           if (-not [string]::IsNullOrWhiteSpace($prevTag)) {

@@ -4,29 +4,60 @@
 
 面向官方 Google Gemini 桌面客户端（`Gemini.exe`）的轻量、零注入、零抢焦点 Windows 额度悬浮窗。
 
-GeminiQuotaOverlay 通过外部 Win32 窗口跟踪，将精简的 5 小时 / 7 天额度微胶囊自然附着在官方 Gemini 客户端窗口上；悬停即可展开详情浮卡，查看剩余比例、本地重置时间与实时倒计时，全程不注入、不修改官方客户端进程。
+GeminiQuotaOverlay 通过外部 Win32 窗口跟踪将精简的 5 小时 / 7 天微胶囊自然贴附在官方 Gemini 客户端上，悬停展示重置时间与实时倒计时；并通过 DPAPI 加密会话 + 纯 `HttpClient` 快通道实现 **0 个 `msedgewebview2.exe` 常驻子进程** 的极低内存轮询。
+
+<p align="center">
+  <img src="docs/assets/preview-demo.gif" alt="GeminiQuotaOverlay 悬停展开与刷新交互演示" width="520" />
+</p>
+
+| 浅色主题（Light） | 深色主题（Dark） |
+| :---: | :---: |
+| ![GeminiQuotaOverlay 浅色主题预览](docs/assets/preview-light.png) | ![GeminiQuotaOverlay 深色主题预览](docs/assets/preview-dark.png) |
 
 ---
 
-## 开箱即用下载
+## 与常见方案对比
 
-请前往 [GitHub Releases](https://github.com/yang-yusong/gemini-quota-overlay/releases/latest) 下载便携压缩包：
+| 方案 | 零注入 / 不怕官方更新 | 常驻内存开销 | 透明性与供应链信任 | 使用与维护成本 |
+| --- | :---: | :---: | :---: | :---: |
+| **GeminiQuotaOverlay（本项目）** | 是 — 外部 Win32 跟踪，绝不触碰 `Gemini.exe` | **总计约 127 MB，0 常驻 WebView2**（较常驻 WebView2 实测总内存直降约 72%） | **100% 开源 + `SHA256SUMS.txt` + GitHub SLSA 构建溯源** | 一次登录或 Scoop 一键安装，自动贴附与会话同步 |
+| `app.asar` 注入补丁 | 否 — 破坏签名、新版 Electron Fuses 失效、官方更新即覆盖 | 低（进程内） | 修改官方安装包 | 每次 Gemini 更新后均需重打补丁 |
+| 闭源桌面小组件 | 视实现而定 | 若常驻 Electron/WebView2 则偏高 | 闭源黑盒，Google 二次登录信任成本高 | 手动更新，行为不可审计 |
+| 手动抓 Cookie / 浏览器扩展 | 是 | 需常开浏览器页面或扩展进程 | 视实现而定 | Cookie 过期需手动重抓，与 `Gemini.exe` 割裂 |
+
+---
+
+## 下载与安装
+
+### 方式一：Scoop 一键安装与升级（推荐）
+
+```powershell
+scoop bucket add gemini-quota-overlay https://github.com/yang-yusong/gemini-quota-overlay
+scoop install gemini-quota-overlay
+```
+
+后续执行 `scoop update gemini-quota-overlay` 即可无缝升级，内置 `persist: "data"` 自动保留你的登录会话与全部配置。
+
+### 方式二：直接下载便携包
+
+前往 [GitHub Releases](https://github.com/yang-yusong/gemini-quota-overlay/releases/latest) 下载：
 
 | 压缩包 | 体积 | 运行时依赖 | 适用人群 |
 | --- | --- | --- | --- |
-| `GeminiQuotaOverlay-<version>-win-x64-standalone.zip` | 约 73 MB | 无需预装 .NET（自包含便携版，内置 .NET 10 运行时，复用系统 Edge WebView2） | **推荐** — 解压后直接双击 `GeminiQuotaOverlay.exe` 运行 |
-| `GeminiQuotaOverlay-<version>-win-x64-framework-dependent.zip` | 约 0.5 MB（~537 KB 压缩包，解压后约 1.5 MB） | 需本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 与 Edge WebView2 | 本机已有 .NET 10 桌面运行时、追求极小体积的用户 |
+| `GeminiQuotaOverlay-<version>-win-x64-standalone.zip` | 约 73 MB *（程序本体仅约 0.5 MB，其余为免装运行库内嵌的 .NET 10 运行时）* | 无需预装 .NET（复用系统 Edge WebView2 仅用于首登/兜底） | **推荐** — 解压即用，双击 `GeminiQuotaOverlay.exe` |
+| `GeminiQuotaOverlay-<version>-win-x64-framework-dependent.zip` | **约 0.5 MB** | 需本机已安装 [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 与 Edge WebView2 | 本机已有 .NET 10 桌面运行时、追求极小下载体积的用户 |
 
-### 完整性校验（`SHA256SUMS.txt`）
+### 完整性与 SLSA 构建溯源验真
 
-下载对应压缩包与 `SHA256SUMS.txt` 后，可在 PowerShell 中核对 SHA-256 哈希：
+自 `v1.1.0` 起，官方 GitHub Actions 产出的全部发布 ZIP 均同时提供 `SHA256SUMS.txt` 与 GitHub SLSA 构建溯源证明：
 
 ```powershell
 Get-FileHash .\GeminiQuotaOverlay-<version>-win-x64-standalone.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
+gh attestation verify .\GeminiQuotaOverlay-<version>-win-x64-standalone.zip --repo yang-yusong/gemini-quota-overlay
 ```
 
-确认输出的小写 SHA-256 摘要与 `SHA256SUMS.txt` 中对应文件名一致。
+> **Windows SmartScreen 提示说明**：开源项目未购买商业 Authenticode 代码签名证书，首次运行可能弹出 Windows Defender SmartScreen「未知发布者」提示。建议先通过 `SHA256SUMS.txt` 与 `gh attestation verify` 完成验真，再点击 **更多信息 → 仍要运行**，或直接审阅源码本地编译。
 
 ### 运行环境要求
 
@@ -36,81 +67,72 @@ Get-Content .\SHA256SUMS.txt
 
 ---
 
-## 界面预览
+## 核心特性与 v1.1.0 亮点
 
-| 浅色主题（Light） | 深色主题（Dark） |
-| :---: | :---: |
-| ![GeminiQuotaOverlay 浅色主题预览](docs/assets/preview-light.png) | ![GeminiQuotaOverlay 深色主题预览](docs/assets/preview-dark.png) |
+- **零 WebView2 常驻双引擎（`v1.1.0`）**：通过 WebView2 完成登录或冷同步后，将 Cookie 与原生 UA 经 Windows DPAPI 加密缓存至本机 `data/http-session.bin`；后续轮询直走纯 `HttpClient` 快通道，WebView2 用完 10 秒后自动销毁，关联 `msedgewebview2.exe` 进程归零（实测总内存直降约 72%）。
+- **零注入、零抢焦点与防弹窗劫持**：基于 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` 与 `WM_MOUSEACTIVATE -> MA_NOACTIVATE` 实现无感跟随，并采用 `WS_SYSMENU` + 标题双信号过滤第三方 OAuth 弹窗。
+- **极简微胶囊与零跳动详情浮卡**：
+  - `111×34 DIP` 胶囊实时展示 5h / 7d 剩余比例与分级配色（>35% 正常、15%–35% 偏低、<15% 告警），右键菜单可选开启 **1px 进度条时间参考线**（默认关闭）。
+  - 悬停 150 ms 展开固定底边详情浮卡，支持每 30 秒本地走字倒计时、附加额度生效标记与 `26×26` 正圆按钮薄荷玉石绿抽屉刷新动效。
+- **3 组停靠预设 + 全局隐身快捷键 `Alt + Shift + Q`**：
+  - 右键/托盘菜单一键切换 **左下（默认）**、**左上**、**右上** 停靠位，配合对应方向 `Alt + 左键` 拖动微调，贴顶时浮卡与菜单自动向下翻转防裁切。
+  - 任意界面按下 `Alt + Shift + Q` 即可秒隐/恢复微胶囊。
+- **托盘悬停速览与克制提醒**：
+  - 鼠标悬停托盘图标即时查看额度与 5h 倒计时（如 `Gemini 额度 | 5h 82%(2h15m) · 7d 64%`）。
+  - 首次启动未登录且未附着时仅轻提示一次；可选开启「额度重置时通知」（默认关闭，`< 15%` 恢复至 `>= 99%` 时通知）。
+  - 每 24 小时静默检查 GitHub Releases 新版，绝不弹窗打扰，仅在菜单底部悄悄展示薄荷玉石绿圆点提示。
+- **双主题、多账号与可选开机自启**：支持跟随系统 / 浅色 / 深色主题，自动记录 `/u/N/usage` 账号槽位，仅用户手动勾选时读写开机自启项。
 
 ---
 
-## 核心特性与交互说明
+## 极客数据底座：脱敏只读快照（`data/quota-snapshot.json`）
 
-- **零注入、零抢焦点附着**：基于 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` 与 `WM_MOUSEACTIVATE -> MA_NOACTIVATE` 实现外部跟随，点击胶囊、展开浮卡或弹出菜单均不会打断 Gemini 输入焦点。
-- **5h / 7d 双池微胶囊与悬停详情浮卡**：
-  - 111×34 DIP 精简胶囊实时展示 5 小时与 7 天剩余额度及分级配色（>35% 正常、15%–35% 偏低、<15% 告警）。
-  - 悬停 150 ms 弹出详情浮卡，展示本地重置时间、1 秒级倒计时；当检测到附加额度可用（`if_extra_usage_enabled`）时自动显示附加额度生效标记。
-  - 采用固定底边容器与 180 ms / 150 ms 状态抽屉展开动效，刷新或提示横幅出现时浮卡底边零跳动。
-- **点击刷新与防抖冷却**：点击详情浮卡刷新按钮即可手动同步（含 10 秒冷却保护），也可通过胶囊右键或托盘菜单触发刷新。
-- **位置微调（`Alt + 左键` 拖动）**：按住 `Alt` 键加鼠标左键拖动微胶囊，按屏幕 DPI 精确调整相对 Gemini 窗口左下角的偏移并持久化保存；可随时通过右键/托盘菜单选择「重置默认位置」。
-- **外观主题**：支持 **跟随系统**（监听 Windows `AppsUseLightTheme`）、**浅色** 与 **深色** 三种模式。
-- **系统托盘与右键菜单**：
-  - 托盘图标左键双击快速切换微胶囊显隐（若处于需重新登录状态，则直接打开 Google 登录窗口）。
-  - 胶囊右键与托盘菜单同步提供立即刷新、显隐切换、主题切换、登录/重新登录、重置位置、可选开机自启（仅用户手动勾选时读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`）及退出功能。
-- **独立会话与低占用 WebView2 引擎**：
-  - 使用隔离的 `data/webview2` 用户数据目录并严格保持系统原生 WebView2 User-Agent。
-  - 拉取完成后自动挂起 WebView2；当 Gemini 退居后台满 5 分钟或退出满 5 秒时，主动释放隐藏 WebView2 控制器与环境以回收内存。
-  - 支持系统休眠唤醒后延迟 4 秒自动探测与重置时间点补抓。
-- **PID 分层 WinEventHook**：待机阶段仅监听全局前台切换（`EVENT_SYSTEM_FOREGROUND`），附着后仅对目标 `Gemini.exe` 进程 PID 挂接位置/缩放/最小化/隐藏/销毁钩子，避免全系统事件唤醒开销。
-- **多账号兼容**：登录时自动识别并保存 `/u/N/usage` 账号槽位路径。
-- **动态便携 `data/` 路径优先级**：
-  1. 若程序同级 `data/` 已存在且可写，优先使用；
-  2. 若上级 `..\data/` 已存在且可写（适配 `release\` 运行时复用仓库根 `data/`），自动继承；
-  3. 否则若程序所在目录可写，则在同级创建 `data/`；
-  4. 最终回退至 `%LOCALAPPDATA%\GeminiQuotaOverlay\data`。
+每次刷新成功后都会异步原子写入 `data/quota-snapshot.json`（严格脱敏，零账号/邮箱/URL/Cookie/Token），方便 PowerShell 提示符、Oh My Posh、Raycast / Flow Launcher 或自定义状态栏直接读取：
+
+```json
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-31T15:10:09.5363998+08:00",
+  "status": "Ready",
+  "fiveHour": {
+    "remainingPercent": 75,
+    "usedPercent": 25,
+    "resetsAt": "2026-12-31T18:18:00.044586+08:00"
+  },
+  "weekly": {
+    "remainingPercent": 91.4,
+    "usedPercent": 8.6,
+    "resetsAt": "2027-01-06T13:18:00.044752+08:00"
+  },
+  "hasExtraUsageActive": false
+}
+```
 
 ---
 
 ## 源码构建与发版指南
 
-### 构建前提
-
-- Windows x64 环境已安装 [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
-
-### 编译解决方案
+- 环境要求：Windows x64 + [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 
 ```powershell
+# 编译 Release
 dotnet build GeminiQuotaOverlay.sln -c Release
-```
 
-### 本机日常发布与重启
-
-优雅停止旧版 `GeminiQuotaOverlay.exe`（绝不触碰 `Gemini.exe`），发布框架依赖版至 `release\` 并独立拉起新实例：
-
-```powershell
+# 本机日常发布与重启（绝不触碰 Gemini.exe）
 powershell -ExecutionPolicy Bypass -File .\scripts\publish-local.ps1
+
+# 打包双形态 win-x64 压缩包与 SHA256SUMS.txt 至 dist\
+powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version v1.1.0
 ```
 
-### 双形态发布包打包
-
-在 `dist\` 下同步生成 `standalone` 与 `framework-dependent` 两套 win-x64 压缩包及 `SHA256SUMS.txt`：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Version v1.0.0
-```
-
-更多模块划分与底层机制请参见 [docs/architecture.md](docs/architecture.md)。
+详细模块划分与双引擎架构请参阅 [docs/architecture.md](docs/architecture.md)。
 
 ---
 
-## 隐私安全、SmartScreen 说明与免责声明
+## 隐私安全与免责声明
 
-- **纯本地数据与零遥测**：登录会话与偏好配置仅保存在本机 `data/` 目录，不包含任何遥测、上报或第三方服务通信；网络访问严格限定在 `gemini.google.com` 与 `accounts.google.com`。详见 [SECURITY.md](SECURITY.md)。
-- **零侵入设计**：本程序不对官方 `Gemini.exe` 执行任何内存读写、DLL 注入或文件修改。
-- **Windows SmartScreen 提示说明**：开源项目发布包未购买商业代码签名证书，首次运行可能触发 Windows Defender SmartScreen 的「未知发布者」拦截提示。建议核对 `SHA256SUMS.txt`，或直接审阅源码后在本地自行编译运行。
+- **纯本地数据与零遥测**：加密会话缓存（`data/http-session.bin`）、偏好配置（`data/overlay-config.json`）与脱敏快照（`data/quota-snapshot.json`）均仅保存在本机。详见 [SECURITY.md](SECURITY.md)。
 - **免责声明**：本项目为独立开源工具，与 Google LLC 无任何隶属、授权或赞助关系。"Google" 与 "Gemini" 为 Google LLC 的商标。
-
----
 
 ## 开源协议
 

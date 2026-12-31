@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
+### Added
+- **DPAPI-Encrypted Session Cache & Pure `HttpClient` Fast Path** (`HttpQuotaSession.cs`): Syncs `gemini.google.com` cookies and native WebView2 User-Agent into Windows DPAPI-protected `data/http-session.bin`, enabling direct HTTP/2 quota polling with seamless WebView2 fallback and automatic 30-minute fast-path cooldown on repeated post-sync fallbacks.
+- **Sanitized Read-Only Quota Snapshot** (`data/quota-snapshot.json`): Atomically exports anonymized 5h/7d percentages, reset timestamps, status, and extra-usage flag for PowerShell, Oh My Posh, and launcher integrations.
+- **Live Tray Hover Tooltip & 30s Local Detail Card Countdowns**: Displays live remaining quota and 5h countdown in the tray icon tooltip (with 63-char safe truncation) and updates detail card countdowns locally every 30 seconds while visible.
+- **3 Dock Presets & Global Stealth Hotkey (`Alt + Shift + Q`)**: Adds `BottomLeft`, `TopLeft`, and `TopRight` dock presets with direction-aware `Alt + Left-click` dragging, automatic edge flip, and global `Alt + Shift + Q` visibility toggling.
+- **Optional Progress Time Reference Line & Quota Reset Notification**: Adds an opt-in 1 px pacing tick inside the pill progress tracks (default off) and an opt-in native notification when a pool recovers from `< 15%` to `>= 99%` (default off).
+- **Unobtrusive First-Run Hint & Silent 24h Update Checker** (`UpdateChecker.cs`): Shows a single first-run tray balloon only when unauthenticated and detached, and checks GitHub Releases silently every 24 hours (surfacing newer stable versions only as a subtle menu entry).
+- **Interactive Demo GIF & Scoop Package Support**: Added offscreen-rendered 5-second `docs/assets/preview-demo.gif` and revamped bilingual documentation.
+
+### Performance
+- **Zero Resident WebView2 Processes**: Hidden WebView2 applies `MemoryUsageTargetLevel.Low` and deterministically tears down `CoreWebView2Controller`, host HWND, and shared environment 10 seconds after syncing fresh cookies—reducing resident `msedgewebview2.exe` child processes to `0` (~72% total working-set reduction in local testing).
+
+### Changed
+- Set project `<Version>1.1.0</Version>` in `GeminiQuotaOverlay.csproj` and extended `OverlayConfig` with backward-compatible `anchorPreset`, `showPacingTick`, and `notifyOnQuotaReset` fields.
+- Enabled initial background startup sync when official `Gemini.exe` is already running so tray tooltip and `quota-snapshot.json` populate immediately without requiring a foreground switch.
+
+### Security & CI
+- Integrated `actions/attest-build-provenance@v4` in `.github/workflows/release.yml` to publish GitHub SLSA Build Provenance attestations for all release ZIP archives alongside `SHA256SUMS.txt`.
+- Updated `SECURITY.md` and `docs/architecture.md` to document DPAPI session storage, `data/quota-snapshot.json`, `UpdateChecker`, and dual-engine polling.
+
 ## [1.0.1] - 2026-12-31
 
 ### Fixed
@@ -36,7 +58,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `OverlayProbe`: Early window attachment and non-activating overlay pill prototype.
   - `QuotaProbe`: Early isolated WebView2 session and `gemini.google.com/usage` payload parsing prototype.
 
-[Unreleased]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v0.1.0-poc...v1.0.0
 [0.1.0-poc]: https://github.com/yang-yusong/gemini-quota-overlay/releases/tag/v0.1.0-poc
