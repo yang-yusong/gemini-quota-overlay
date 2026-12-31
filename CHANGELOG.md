@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-31
+
+### Fixed
+- Prevented third-party plugin login/authorization popups spawned by official `Gemini.exe` (such as `github.com`) from hijacking the overlay target window by combining `WS_SYSMENU` frame-style and title filtering, excluding `WS_EX_TOOLWINDOW` windows, and adding foreground takeover protection (the micro-pill automatically hides while a popup is foreground and restores when returning to the main Gemini window).
+
+### Changed
+- Upgraded GitHub Actions (`actions/checkout@v7`, `actions/setup-dotnet@v6`) in CI and Release workflows to Node 24 runtime versions.
+
 ## [1.0.0] - 2026-12-31
 
 ### Added
@@ -28,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `OverlayProbe`: Early window attachment and non-activating overlay pill prototype.
   - `QuotaProbe`: Early isolated WebView2 session and `gemini.google.com/usage` payload parsing prototype.
 
-[Unreleased]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/yang-yusong/gemini-quota-overlay/compare/v0.1.0-poc...v1.0.0
 [0.1.0-poc]: https://github.com/yang-yusong/gemini-quota-overlay/releases/tag/v0.1.0-poc
